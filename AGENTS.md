@@ -34,13 +34,27 @@ Product context lives in [PROD_SPEC.md](PROD_SPEC.md). Tech stack and project st
 
 ---
 
+## Prompt Conventions
+
+### `arch:` prefix — architectural change
+
+If the user's prompt starts with `arch:`, it signals an architectural decision is being made.
+
+**Required response:**
+1. Apply or discuss the architectural change as instructed.
+2. Immediately update `PROD_SPEC.md` to reflect the change — relevant sections may include Tech Stack, Core Features, User Flow, Platform Requirements, or Open Questions.
+3. Keep `CLAUDE.md`'s Tech Stack table in sync if the change affects it.
+4. Do not wait for a follow-up prompt to do these updates — they are mandatory and automatic.
+
+---
+
 ## What Agents Must NOT Do
 
 - Push to remote or open PRs without explicit user instruction.
 - Delete or overwrite files without showing a diff first.
 - Add analytics, telemetry, or any network call not described in PROD_SPEC.md.
 - Generate placeholder or `// TODO` code and present it as complete.
-- Modify `AGENTS.md`, `CLAUDE.md`, or `PROD_SPEC.md` without explicit user instruction.
+- Modify `AGENTS.md` without explicit user instruction.
 
 ---
 
