@@ -16,37 +16,52 @@ See [PROD_SPEC.md](PROD_SPEC.md) for the full product specification, user flow, 
 
 ## Tech Stack
 
-> Update this section as the stack is decided or changes.
-
 | Layer | Technology | Notes |
 |---|---|---|
-| Language | Swift | Native macOS app |
-| UI framework | SwiftUI | Overlay window + menu bar icon |
-| Screen capture | ScreenCaptureKit (macOS 12.3+) | Requires Screen Recording permission |
-| OCR | Apple Vision framework (`VNRecognizeTextRequest`) | On-device, no API key needed |
+| Language | Swift 6 | Native macOS app, strict concurrency |
+| UI framework | SwiftUI + AppKit | SwiftUI for overlay content, `NSPanel` for window management |
+| Screen capture | ScreenCaptureKit (`SCScreenshotManager`) | macOS 14+, requires Screen Recording permission |
+| OCR | Apple Vision (`VNRecognizeTextRequest`) | On-device, no API key needed |
 | Card data | TBD — HSReplay API / local JSON bundle | Needs to stay current with patches |
-| Overlay window | `NSPanel` (non-activating, always-on-top) | Transparent, click-through except for rating labels |
+| Overlay window | `NSPanel` (non-activating, always-on-top) | Transparent, click-through, never steals focus |
 | Persistence | UserDefaults (settings) | Minimal state; no database needed for MVP |
 | Package manager | Swift Package Manager (SPM) | |
+
+**Deployment target:** macOS 14.0 (required by `SCScreenshotManager`)
 
 ---
 
 ## Project Structure
 
-> Fill in once the Xcode project is scaffolded.
+```
+RTA/
+├── RTA.xcodeproj
+├── RTA/
+│   ├── RTAApp.swift          # @main App, MenuBarExtra, AppDelegate
+│   ├── ContentView.swift     # Unused — can be deleted
+│   ├── Capture/
+│   │   ├── CaptureService.swift       # Protocol + CapturedFrame model
+│   │   └── ScreenCaptureService.swift # ScreenCaptureKit actor
+│   ├── OCR/
+│   │   ├── OCRService.swift           # Protocol
+│   │   └── VisionOCRService.swift     # Vision framework actor
+│   ├── Cards/
+│   │   ├── Card.swift                 # Card model
+│   │   ├── CardRating.swift           # Rating + Tier model
+│   │   ├── RatingDataSource.swift     # Protocol
+│   │   └── CardRatingService.swift    # Name-to-rating lookup actor
+│   ├── Overlay/
+│   │   ├── OverlayWindowController.swift  # NSPanel management (@MainActor)
+│   │   └── DraftOverlayView.swift         # SwiftUI rating badges
+│   └── Assets.xcassets
+└── RTATests/
+    ├── OCR/
+    │   └── VisionOCRServiceTests.swift
+    └── Cards/
+        └── CardRatingServiceTests.swift
+```
 
-```
-ReadTheArena/
-├── ReadTheArena.xcodeproj
-├── ReadTheArena/
-│   ├── App/              # App entry point, menu bar setup
-│   ├── Capture/          # Screen capture logic (ScreenCaptureKit)
-│   ├── OCR/              # Vision framework text recognition
-│   ├── Cards/            # Card model, rating lookup, data source adapter
-│   ├── Overlay/          # SwiftUI overlay window and views
-│   └── Resources/        # Assets, bundled card data JSON (if any)
-└── ReadTheArenaTests/
-```
+**Note:** Files in `Capture/`, `OCR/`, `Cards/`, `Overlay/`, and `RTATests/` were created on the filesystem. Add them to the Xcode project via **File → Add Files to "RTA"** (select the folders, check "Create groups").
 
 ---
 
@@ -56,20 +71,19 @@ ReadTheArena/
 - Screen Recording permission must be requested gracefully with a clear explanation.
 - Card name matching against the dataset must tolerate minor OCR errors (fuzzy match).
 - The app must not noticeably affect game performance (CPU/memory budget: see PROD_SPEC.md).
+- All service types are actors; UI types are `@MainActor`. Never mix layers.
 
 ---
 
 ## Development Commands
 
-> Add build/test/run commands once the project is set up.
-
 ```bash
 # Open in Xcode
-open ReadTheArena.xcodeproj
+open RTA/RTA.xcodeproj
 
 # Build from CLI
-xcodebuild -scheme ReadTheArena -configuration Debug build
+xcodebuild -scheme RTA -configuration Debug build
 
 # Run tests
-xcodebuild test -scheme ReadTheArena -destination 'platform=macOS'
+xcodebuild test -scheme RTA -destination 'platform=macOS'
 ```

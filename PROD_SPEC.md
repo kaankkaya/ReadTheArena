@@ -90,7 +90,7 @@ Card ratings will be sourced from a public tier list or stats API (e.g. HSReplay
 
 ## Platform Requirements
 
-- macOS 13 (Ventura) or later
+- macOS 14 (Sonoma) or later — required by `SCScreenshotManager` (ScreenCaptureKit)
 - Hearthstone running in windowed or borderless windowed mode
 - Screen Recording permission granted to the app
 
