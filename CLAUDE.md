@@ -22,7 +22,9 @@ See [PROD_SPEC.md](PROD_SPEC.md) for the full product specification, user flow, 
 | UI framework | SwiftUI + AppKit | SwiftUI for overlay content, `NSPanel` for window management |
 | Screen capture | ScreenCaptureKit (`SCScreenshotManager`) | macOS 14+, requires Screen Recording permission |
 | OCR | Apple Vision (`VNRecognizeTextRequest`) | On-device, no API key needed |
-| Card data | TBD — HSReplay API / local JSON bundle | Needs to stay current with patches |
+| Card data | heartharena.com/tierlist (HTML crawl) | Fetched at launch, cached in memory for 24h |
+| HTML parsing | SwiftSoup (SPM) | Only external dependency |
+| Networking | URLSession | Built-in, no auth needed for tierlist page |
 | Overlay window | `NSPanel` (non-activating, always-on-top) | Transparent, click-through, never steals focus |
 | Persistence | UserDefaults (settings) | Minimal state; no database needed for MVP |
 | Package manager | Swift Package Manager (SPM) | |
@@ -46,10 +48,12 @@ RTA/
 │   │   ├── OCRService.swift           # Protocol
 │   │   └── VisionOCRService.swift     # Vision framework actor
 │   ├── Cards/
-│   │   ├── Card.swift                 # Card model
-│   │   ├── CardRating.swift           # Rating + Tier model
-│   │   ├── RatingDataSource.swift     # Protocol
-│   │   └── CardRatingService.swift    # Name-to-rating lookup actor
+│   │   ├── Card.swift                    # Card model
+│   │   ├── CardRating.swift              # Rating + Tier model
+│   │   ├── RatingDataSource.swift        # Protocol
+│   │   ├── CardRatingService.swift       # Name-to-rating lookup actor
+│   │   ├── HearthArenaCrawler.swift      # Fetches + parses heartharena.com/tierlist
+│   │   └── HearthArenaDataSource.swift   # RatingDataSource impl, 24h in-memory cache
 │   ├── Overlay/
 │   │   ├── OverlayWindowController.swift  # NSPanel management (@MainActor)
 │   │   └── DraftOverlayView.swift         # SwiftUI rating badges

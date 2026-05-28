@@ -1,28 +1,29 @@
 import ScreenCaptureKit
-import Foundation
+import AppKit
 
 actor ScreenCaptureService: CaptureService {
     func captureHearthstoneWindow() async throws -> CapturedFrame {
         let content = try await SCShareableContent.current
 
-        guard let hsApp = content.applications.first(where: {
+        guard content.applications.contains(where: {
             $0.applicationName.lowercased().contains("hearthstone")
         }) else {
             throw CaptureError.hearthstoneNotRunning
         }
 
-        guard let hsWindow = content.windows.first(where: {
-            $0.owningApplication?.bundleIdentifier == hsApp.bundleIdentifier
-        }) else {
-            throw CaptureError.windowNotFound
+        guard let display = content.displays.first else {
+            throw CaptureError.captureFailed
         }
 
-        let filter = SCContentFilter(desktopIndependentWindow: hsWindow)
+        let filter = SCContentFilter(display: display, excludingWindows: [])
         let config = SCStreamConfiguration()
-        config.width = Int(hsWindow.frame.width)
-        config.height = Int(hsWindow.frame.height)
 
-        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-        return CapturedFrame(image: image, timestamp: Date())
+        let hsWindow = content.windows.first(where: {
+            $0.owningApplication?.applicationName.lowercased().contains("hearthstone") == true
+        })
+
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter,
+                                                                configuration: config)
+        return CapturedFrame(image: image, timestamp: Date(), windowFrame: hsWindow?.frame)
     }
 }

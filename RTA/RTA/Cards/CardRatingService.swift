@@ -2,19 +2,83 @@ import Foundation
 
 actor CardRatingService {
     private let dataSource: any RatingDataSource
+    /// Similarity threshold: 0.82 tolerates ~2-3 char OCR errors on typical card name lengths
+    private let similarityThreshold = 0.82
 
     init(dataSource: some RatingDataSource) {
         self.dataSource = dataSource
     }
 
-    /// Returns ratings for up to three card names. Tolerates minor OCR mismatches via data source lookup.
-    func ratings(for cardNames: [String]) async throws -> [CardRating] {
+    /// Returns ratings for the given OCR strings using exact match first, fuzzy match as fallback.
+    func ratings(for ocrTexts: [String]) async throws -> [CardRating] {
+        let all = try await dataSource.allCards()
         var results: [CardRating] = []
-        for name in cardNames {
-            if let rating = try await dataSource.rating(for: name) {
+        var usedIDs = Set<String>()
+
+        for text in ocrTexts {
+            let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard clean.count >= 3 else { continue }
+
+            if let rating = try await dataSource.rating(for: clean), !usedIDs.contains(rating.id) {
                 results.append(rating)
+                usedIDs.insert(rating.id)
+                continue
+            }
+
+            // Fuzzy fallback
+            if let match = bestFuzzyMatch(for: clean, in: all, usedIDs: usedIDs),
+               let rating = try await dataSource.rating(for: match.name) {
+                results.append(rating)
+                usedIDs.insert(rating.id)
             }
         }
+
         return results
+    }
+
+    // MARK: - Fuzzy matching
+
+    private func bestFuzzyMatch(for query: String, in cards: [Card], usedIDs: Set<String>) -> Card? {
+        let q = query.lowercased()
+        var bestCard: Card?
+        var bestSim = similarityThreshold
+
+        for card in cards {
+            guard !usedIDs.contains(card.id) else { continue }
+            let sim = similarity(q, card.name.lowercased())
+            if sim > bestSim {
+                bestSim = sim
+                bestCard = card
+            }
+        }
+        return bestCard
+    }
+
+    /// Normalized similarity: 1 - (levenshtein / maxLength)
+    private func similarity(_ a: String, _ b: String) -> Double {
+        let dist = levenshtein(Array(a), Array(b))
+        let maxLen = max(a.count, b.count)
+        guard maxLen > 0 else { return 1.0 }
+        return 1.0 - Double(dist) / Double(maxLen)
+    }
+
+    private func levenshtein(_ a: [Character], _ b: [Character]) -> Int {
+        let m = a.count, n = b.count
+        if m == 0 { return n }
+        if n == 0 { return m }
+
+        var prev = Array(0...n)
+        var curr = [Int](repeating: 0, count: n + 1)
+
+        for i in 1...m {
+            curr[0] = i
+            for j in 1...n {
+                curr[j] = a[i-1] == b[j-1]
+                    ? prev[j-1]
+                    : 1 + min(prev[j-1], prev[j], curr[j-1])
+            }
+            swap(&prev, &curr)
+        }
+        return prev[n]
     }
 }

@@ -84,7 +84,36 @@ Draft complete → overlay stays hidden until next Arena run
 
 ## Data Source
 
-Card ratings will be sourced from a public tier list or stats API (e.g. HSReplay.net, Heartharena, or a curated community dataset). The specific source is TBD and should be configurable so it can be swapped without changing core app logic.
+Card ratings are crawled from **[heartharena.com/tierlist](https://www.heartharena.com/tierlist)**.
+
+### Approach
+
+| Step | Detail |
+|---|---|
+| Fetch | `URLSession` GET request to `heartharena.com/tierlist` |
+| Parse | HTML parsed with `SwiftSoup` to extract card names and scores |
+| Cache | In-memory cache valid for the app session; refreshed on next launch |
+| Refresh trigger | App launch (or manual refresh via menu bar) |
+
+### Why HearthArena
+
+- Most widely used Arena tier list in the community
+- Scores are numeric (0–100) which maps directly to `CardRating.score`
+- Updated regularly after patches
+
+### Caching Strategy
+
+Ratings are fetched once at app launch and held in memory. A full re-fetch is triggered if:
+- The cached data is older than 24 hours
+- The user manually triggers a refresh from the menu bar
+
+### `RatingDataSource` conformance
+
+`HearthArenaDataSource` implements the `RatingDataSource` protocol. The rest of the app (including `CardRatingService`) is unaware of the source — the protocol boundary is preserved so the source can be swapped later.
+
+### Dependencies
+
+- `SwiftSoup` (SPM) — HTML parsing. This is the only external dependency in the project.
 
 ---
 
@@ -107,7 +136,7 @@ Card ratings will be sourced from a public tier list or stats API (e.g. HSReplay
 
 ## Open Questions
 
-1. Which rating data source to use as default, and how to keep it updated?
+1. ~~Which rating data source to use?~~ → **heartharena.com/tierlist** (resolved)
 2. Should OCR run locally (Vision framework) or via a cloud API?
 3. What is the best trigger for screen capture — polling interval, accessibility events, or window focus detection?
 4. How to handle cards whose OCR output doesn't match the dataset (fuzzy matching threshold)?
