@@ -42,6 +42,8 @@ The experience is entirely passive — the player never touches the app during a
 | Overlay display | Render pick ratings as a transparent overlay on the game window |
 | Draft tracking | Tail Hearthstone's `Arena.log` to track hero, picks and deck; menu bar shows class, card count and average rating |
 | Hero stats | On the hero (class) selection screen, show each offered class's Arena win rate and pick rate |
+| Legendary packages | Under a legendary option, its package (the cards that come with it) with each card's score and the package's HSReplay win rate |
+| Mana curve | Right of the draft options: the deck's curve (≤1 … 7+, duplicates included) against the target Arena curve; option costs highlighted |
 | Redraft swaps | On the redraft discard screen ("Discard 5 cards from your deck"), a panel at the right edge of the game window pairs each new pick with the deck card to discard |
 | Synergy hints | Under each offered card, chips show its tribe, spell school, card type and keyword synergy with the cards already drafted and whether it fills a gap in the mana curve |
 | Auto-hide | Overlay disappears when the draft screen is no longer visible |
@@ -183,6 +185,14 @@ Each **topic** has *members* (cards that provide it) and *payoffs* (cards that r
 
 At most 3 chips per card: strongest synergies first (higher count, payoffs before enablers on ties); a `Curve ↑` chip always keeps its slot.
 
+### Legendary packages (HSReplay)
+
+`GET https://hsreplay.net/api/v1/arena/card_packages/free/` (JSON, no auth): `data` maps a class key to `{package_key_card_id, package_card_ids, win_rate}`. Cached in memory for 24 hours (1 hour backoff on failure). A draft option whose card id (or name, for `CORE_` reprints) is a package key in the hero's class (then `ALL`) shows a "Package" tile: each package card with mana cost and score from the selected rating source ("–" if unrated), plus the package win rate (green ≥ 50%).
+
+### Mana curve chart
+
+Shown right of the draft options when the deck has cards. Buckets match the synergy curve (≤1, 2–6, 7+); costs come from HearthstoneJSON for the resolved deck (`Decks.log` when available, so duplicates count). Each bar has a white target tick (target Arena curve scaled to the deck's size); a bar at least one card under its target is orange, and buckets of the options on screen are gold.
+
 ### Redraft swap suggestions
 
 After a loss the player redrafts: picks 5 new cards (logged as `Client chooses`), then discards 5 cards from the deck on an "Edit Your Deck" screen. The discard is **not** logged; the mode is already `ACTIVE_DRAFT_DECK` while that screen shows.
@@ -211,7 +221,7 @@ Deck codes are decoded (`Deckstring`) and mapped to card ids via HearthstoneJSON
 
 ### Option recognition fallback
 
-Card names sit on curved banners that OCR sometimes cannot read. When fewer than 3 options match by name, the option region's OCR lines (narrower than 0.2 of the window) are grouped into the three cards by 1-D k-means on their x centers (seeded at 0.18 / 0.37 / 0.56). Each card is identified by its name if readable, otherwise by its rules text (`CardTextMatcher`): the candidate (Arena-pool cards, i.e. on the tier list) whose text words are ≥ 80% present in the OCR'd lines, with at least 4 words; ties between different texts are rejected. The overlay shows only when all three resolve.
+Card names sit on curved banners that OCR sometimes cannot read. When fewer than 3 options match by name, the option region's OCR lines (narrower than 0.2 of the window, below the title banner) are used without assuming a layout, so the normal draft and the legendary group screen (where each legendary sits among its package cards) both work. Candidates come from two places: a line that matches a card name, and any Arena-pool card (on the tier list) whose rules text words are ≥ 80% present in the lines, with at least 4 words (`CardTextMatcher.placedMatches`). Each candidate is placed at the mean x of the lines that share words with it. The best-supported candidates (full rules text first, then a readable name, then partial text) are kept if they are distinct and at least 0.1 apart; the overlay shows only when three remain, left to right.
 
 ### Arena.log
 

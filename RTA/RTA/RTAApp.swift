@@ -140,6 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let coordinator = DraftCoordinator(ratingService: ratingService,
                                                heroStatsService: HeroStatsService(dataSource: heroStatsSource),
                                                synergyService: SynergyService(dataSource: metadataSource),
+                                               packageSource: CardPackageSource(metadata: metadataSource),
                                                overlayController: overlayController)
             coordinator.onPermissionDenied = { [weak self] in self?.status = .needsPermission }
             self.coordinator = coordinator

@@ -91,7 +91,9 @@ RTA/
 │   │   ├── SynergyService.swift          # Tribe/school/keyword/curve synergy chips
 │   │   ├── SwapAdvisor.swift             # Redraft: which deck card to discard for each pick
 │   │   ├── Deckstring.swift              # Deck code decoder (dbfId + count)
-│   │   └── CardTextMatcher.swift         # Identifies an option by its rules text
+│   │   ├── CardTextMatcher.swift         # Identifies an option by its rules text
+│   │   ├── CardPackageSource.swift       # HSReplay legendary packages + PackageInfo
+│   │   └── ManaCurve.swift               # Curve model + DraftDecorations
 │   ├── Overlay/
 │   │   ├── OverlayWindowController.swift  # NSPanel management (@MainActor)
 │   │   ├── OverlayStyle.swift             # Shared panel/tile/tag/mana gem styling
@@ -111,6 +113,7 @@ RTA/
         ├── HearthArenaCrawlerTests.swift
         ├── HeroStatsTests.swift
         ├── HSReplayRatingTests.swift
+        ├── PackageAndCurveTests.swift
         ├── SwapAdvisorTests.swift
         └── SynergyTests.swift
 ```

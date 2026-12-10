@@ -17,6 +17,7 @@ final class DraftCoordinator {
     private let ratingService:   CardRatingService
     private let heroStatsService: HeroStatsService
     private let synergyService: SynergyService
+    private let packageSource: CardPackageSource
     private let overlayController: OverlayWindowController
 
     private var scanTask: Task<Void, Never>?
@@ -39,8 +40,10 @@ final class DraftCoordinator {
     /// The "Your Deck" list fills the right quarter of the window; option names sit left of this
     /// (normalized x). Without the cut, deck-list names stand in for unreadable option names.
     private let deckListMinX: CGFloat = 0.72
-    /// Approximate normalized x of the three option cards; refined per frame by clustering.
-    private let optionColumnSeeds: [CGFloat] = [0.18, 0.37, 0.56]
+    /// Option cards are about 0.19 apart; candidates closer than this compete for the same slot.
+    private let minOptionGap: CGFloat = 0.1
+    /// Lines above this (normalized, Vision y grows upward) are the title bar and banner.
+    private let bannerMinY: CGFloat = 0.88
     /// Lines wider than this (e.g. "Choose a card for your deck:") span several cards.
     private let maxOptionLineWidth: CGFloat = 0.2
     /// Arena-pool cards with metadata, for matching options by rules text.
@@ -64,7 +67,9 @@ final class DraftCoordinator {
     init(ratingService: CardRatingService,
          heroStatsService: HeroStatsService,
          synergyService: SynergyService,
+         packageSource: CardPackageSource,
          overlayController: OverlayWindowController) {
+        self.packageSource     = packageSource
         self.synergyService    = synergyService
         self.ratingService     = ratingService
         self.heroStatsService  = heroStatsService
@@ -124,9 +129,9 @@ final class DraftCoordinator {
                 needsScan = true
                 return
             }
-            let synergies = await synergyService.hints(for: updated.map(\.card), deckCardIDs: deckCardIDs)
+            let decorations = await decorations(for: updated, heroClass: heroClass, deckCardIDs: deckCardIDs)
             guard shouldScan else { return }
-            overlayController.show(ratings: updated, synergies: synergies, windowFrame: windowFrame,
+            overlayController.show(ratings: updated, decorations: decorations, windowFrame: windowFrame,
                                    orderFront: orderFront)
             shownOverlay = .draft(options: updated, heroClass: heroClass, deckCardIDs: deckCardIDs,
                                   windowFrame: windowFrame)
@@ -268,12 +273,11 @@ final class DraftCoordinator {
         texts.contains { $0.range(of: "Discard \\d+ cards?", options: [.regularExpression, .caseInsensitive]) != nil }
     }
 
-    /// Fallback when banner names are unreadable: groups OCR lines into the three cards and identifies
-    /// each card by its name if readable, otherwise by its rules text. Nil unless all three resolve.
-    private func resolveByColumns(_ lines: [RecognizedText], heroClass: HeroClass?) async -> [CardRating]? {
-        let cardLines = lines.filter { $0.boundingBox.width <= maxOptionLineWidth }
-        let columns = Self.groupIntoColumns(cardLines, seeds: optionColumnSeeds)
-        guard columns.count == 3, columns.allSatisfy({ !$0.isEmpty }) else { return nil }
+    /// Fallback when banner names are unreadable. Each option is found by its name on one line or by its
+    /// rules text, and placed at the x of the lines that identified it; the three best-supported cards at
+    /// distinct positions win. No fixed layout is assumed, so the legendary group screen works too.
+    private func resolveOptions(_ lines: [RecognizedText], heroClass: HeroClass?) async -> [CardRating]? {
+        let cardLines = lines.filter { $0.boundingBox.width <= maxOptionLineWidth && $0.boundingBox.maxY < bannerMinY }
 
         if textCandidates.isEmpty {
             let pool = (try? await ratingService.ratedCardNames()) ?? []
@@ -281,39 +285,50 @@ final class DraftCoordinator {
             textCandidates = await synergyService.allMetadata().filter { pool.contains($0.name) && seen.insert($0.name).inserted }
         }
 
-        var result: [CardRating] = []
-        for column in columns {
-            let texts = column.map(\.text)
-            if let byName = try? await ratingService.ratings(for: texts, heroClass: heroClass).first {
-                result.append(byName)
-                continue
+        var placed: [PlacedOption] = []
+        for line in cardLines {
+            if let rating = try? await ratingService.ratings(for: [line.text], heroClass: heroClass).first {
+                placed.append(PlacedOption(rating: rating, x: line.boundingBox.midX, priority: PlacedOption.namePriority))
             }
-            guard let card = CardTextMatcher.bestMatch(ocrLines: texts, candidates: textCandidates),
-                  let rating = try? await ratingService.rating(forCardID: card.id, name: card.name,
-                                                                 heroClass: heroClass)
-            else { return nil }
-            result.append(rating)
         }
-        return result
+        let textMatches = CardTextMatcher.placedMatches(
+            lines: cardLines.map { CardTextMatcher.PlacedLine(text: $0.text, x: $0.boundingBox.midX) },
+            candidates: textCandidates)
+        for match in textMatches {
+            guard let rating = try? await ratingService.rating(forCardID: match.card.id, name: match.card.name,
+                                                                heroClass: heroClass) else { continue }
+            placed.append(PlacedOption(rating: rating, x: match.x, priority: 1 + match.coverage))
+        }
+
+        let chosen = PlacedOption.pickSlots(placed, count: 3, minGap: minOptionGap)
+        return chosen.count == 3 ? chosen.map(\.rating) : nil
     }
 
-    /// 1-D k-means on line centers, seeded with the usual card positions.
-    nonisolated static func groupIntoColumns(_ lines: [RecognizedText], seeds: [CGFloat]) -> [[RecognizedText]] {
-        var centers = seeds
-        var groups: [[RecognizedText]] = []
-        for _ in 0..<5 {
-            groups = Array(repeating: [], count: centers.count)
-            for line in lines {
-                let x = line.boundingBox.midX
-                let nearest = centers.indices.min { abs(centers[$0] - x) < abs(centers[$1] - x) }!
-                groups[nearest].append(line)
+    /// Synergy chips, legendary packages and the mana curve for the options on screen.
+    private func decorations(for options: [CardRating], heroClass: HeroClass?,
+                             deckCardIDs: [String]) async -> DraftDecorations {
+        var result = DraftDecorations()
+        result.synergies = await synergyService.hints(for: options.map(\.card), deckCardIDs: deckCardIDs)
+
+        let meta = await synergyService.metadata(for: deckCardIDs + options.map(\.card.id))
+        result.curve = ManaCurve.make(costs: deckCardIDs.compactMap { meta[$0]?.cost },
+                                      optionCosts: options.compactMap { meta[$0.card.id]?.cost })
+
+        for option in options {
+            guard let package = await packageSource.package(forCardID: option.card.id, name: option.card.name,
+                                                            heroClass: heroClass) else { continue }
+            let packageMeta = await synergyService.metadata(for: package.cardIDs)
+            var entries: [PackageInfo.Entry] = []
+            for id in package.cardIDs {
+                let info = packageMeta[id]
+                let rating = try? await ratingService.rating(forCardID: id, name: info?.name, heroClass: heroClass)
+                entries.append(PackageInfo.Entry(name: info?.name ?? rating?.card.name ?? id, cost: info?.cost,
+                                                 rating: rating?.score, tier: rating?.tier,
+                                                 label: rating?.scoreLabel))
             }
-            centers = zip(centers, groups).map { center, group in
-                group.isEmpty ? center : group.map(\.boundingBox.midX).reduce(0, +) / CGFloat(group.count)
-            }
+            result.packages[option.card.id] = PackageInfo(cards: entries, winRate: package.winRate)
         }
-        // Top to bottom (Vision's y grows upward).
-        return groups.map { $0.sorted { $0.boundingBox.maxY > $1.boundingBox.maxY } }
+        return result
     }
 
     /// Arena.log deck snapshots list each card once; the deck code from `Decks.log` has the duplicates.
@@ -374,7 +389,7 @@ final class DraftCoordinator {
 
             let optionRegion = recognized.filter { $0.boundingBox.maxX < deckListMinX }
             var ratings = try await ratingService.ratings(for: optionRegion.map(\.text), heroClass: heroClass)
-            if ratings.count < 3, let byColumn = await resolveByColumns(optionRegion, heroClass: heroClass) {
+            if ratings.count < 3, let byColumn = await resolveOptions(optionRegion, heroClass: heroClass) {
                 log.debug("Options matched per card: \(byColumn.map(\.card.name))")
                 ratings = byColumn
             }
@@ -393,10 +408,10 @@ final class DraftCoordinator {
                 guard isActive else { return false }
                 lastOptionNames = names
                 log.info("Current Scanned: [\(names.joined(separator: ", "), privacy: .public)]")
-                let synergies = await synergyService.hints(for: options.map(\.card), deckCardIDs: deckCardIDs)
+                let decorations = await decorations(for: options, heroClass: heroClass, deckCardIDs: deckCardIDs)
                 guard isActive else { return false }
                 overlayController.show(ratings: options,
-                                       synergies: synergies,
+                                       decorations: decorations,
                                        windowFrame: frame.windowFrame)
                 shownOverlay = .draft(options: options, heroClass: heroClass, deckCardIDs: deckCardIDs,
                                       windowFrame: frame.windowFrame)

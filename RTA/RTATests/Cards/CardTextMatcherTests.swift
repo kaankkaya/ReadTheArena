@@ -31,14 +31,40 @@ final class CardTextMatcherTests: XCTestCase {
         XCTAssertNil(CardTextMatcher.bestMatch(ocrLines: ["Gain 5 Armor and draw."], candidates: same))
     }
 
-    @MainActor
-    func testGroupsLinesIntoColumns() {
-        func line(_ text: String, x: CGFloat, y: CGFloat) -> RecognizedText {
-            RecognizedText(text: text, boundingBox: CGRect(x: x - 0.05, y: y, width: 0.1, height: 0.02))
+
+    func testLegendaryScreenPlacement() {
+        // Real OCR lines from the legendary group screen; Talanji's name is unreadable ("Cant of the Graves").
+        let talanji = CardMetadata(id: "TIME_619", name: "Talanji of the Graves", cost: 4, type: "MINION", races: [],
+                                   spellSchool: nil, mechanics: [],
+                                   text: "Fabled. Battlecry: Draw Bwonsamdi (or resurrect him if he has died). Choose a Boon to give him.")
+        let soul = CardMetadata(id: "CATA_EVENT_110", name: "Dragon Soul, Shattered", cost: 6, type: "SPELL", races: [],
+                                spellSchool: nil, mechanics: [],
+                                text: "Start of Game: Break into 6 Essences. Adjoining Essences are cast together.")
+        let lines: [CardTextMatcher.PlacedLine] = [
+            .init(text: "Cant of the Graves", x: 0.18), .init(text: "him if he has died). Choose", x: 0.18),
+            .init(text: "Bwonsamdi (or resurrect", x: 0.18), .init(text: "Fabled. Battlecry: Draw", x: 0.18),
+            .init(text: "a Boon to give him.", x: 0.18), .init(text: "Undead", x: 0.18),
+            .init(text: "Break into 6 Essences.", x: 0.37), .init(text: "Adjoining Essences", x: 0.37),
+            .init(text: "are cast together.", x: 0.37), .init(text: "Start of Game:", x: 0.37),
+        ]
+        let matches = CardTextMatcher.placedMatches(lines: lines, candidates: [talanji, soul])
+        let byName = Dictionary(uniqueKeysWithValues: matches.map { ($0.card.name, $0) })
+        XCTAssertEqual(byName["Talanji of the Graves"]?.x ?? 0, 0.18, accuracy: 0.001)
+        XCTAssertEqual(byName["Dragon Soul, Shattered"]?.x ?? 0, 0.37, accuracy: 0.001)
+    }
+
+    func testPickSlotsKeepsBestPerPosition() {
+        func option(_ name: String, _ x: CGFloat, _ priority: Double) -> PlacedOption {
+            PlacedOption(rating: CardRating(card: Card(id: name, name: name, hearthstoneClass: nil), score: 80, tier: .B),
+                         x: x, priority: priority)
         }
-        let lines = [line("b1", x: 0.36, y: 0.4), line("a1", x: 0.17, y: 0.4), line("a0", x: 0.19, y: 0.6),
-                     line("c1", x: 0.58, y: 0.3)]
-        let columns = DraftCoordinator.groupIntoColumns(lines, seeds: [0.18, 0.37, 0.56])
-        XCTAssertEqual(columns.map { $0.map(\.text) }, [["a0", "a1"], ["b1"], ["c1"]])
+        let picked = PlacedOption.pickSlots([
+            option("Chromie", 0.56, PlacedOption.namePriority),
+            option("Wrong", 0.19, 1.8),
+            option("Talanji", 0.18, 2.0),
+            option("Soul", 0.37, PlacedOption.namePriority),
+            option("Chromie", 0.55, 1.9),
+        ], count: 3, minGap: 0.1)
+        XCTAssertEqual(picked.map(\.rating.card.name), ["Talanji", "Soul", "Chromie"])
     }
 }

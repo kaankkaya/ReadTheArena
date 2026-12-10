@@ -18,10 +18,11 @@ final class OverlayWindowController {
     var isVisible: Bool { panel?.isVisible ?? false }
 
     /// `orderFront: false` only replaces the content, e.g. while the overlay is hidden for focus.
-    func show(ratings: [CardRating], synergies: [String: [SynergyHint]] = [:], windowFrame: CGRect?,
+    func show(ratings: [CardRating], decorations: DraftDecorations = DraftDecorations(), windowFrame: CGRect?,
               orderFront: Bool = true) {
-        present(DraftOverlayView(ratings: ratings, synergies: synergies), windowFrame: windowFrame,
-                orderFront: orderFront)
+        present(DraftOverlayView(ratings: ratings, synergies: decorations.synergies,
+                                 packages: decorations.packages, curve: decorations.curve),
+                windowFrame: windowFrame, orderFront: orderFront)
     }
 
     /// Shows class win/pick rates on the hero selection screen.

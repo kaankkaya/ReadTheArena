@@ -4,9 +4,14 @@ struct DraftOverlayView: View {
     let ratings: [CardRating]
     /// Synergy chips keyed by card id.
     var synergies: [String: [SynergyHint]] = [:]
+    /// Legendary packages keyed by the option's card id.
+    var packages: [String: PackageInfo] = [:]
+    /// The deck's mana curve; nil hides the chart.
+    var curve: ManaCurve?
 
     /// Highest score among the shown options; display only.
     private var bestScore: Double? { ratings.map(\.score).max() }
+    private var columnWidth: CGFloat { packages.isEmpty ? 116 : 140 }
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -16,10 +21,21 @@ struct DraftOverlayView: View {
                     ForEach(synergies[rating.card.id] ?? [], id: \.self) { hint in
                         SynergyChip(hint: hint)
                     }
+                    if let package = packages[rating.card.id] {
+                        PackageView(package: package)
+                    }
                 }
-                .frame(width: 116)
+                .frame(width: columnWidth)
+            }
+            if let curve, curve.total > 0 {
+                Rectangle()
+                    .fill(Color.white.opacity(0.12))
+                    .frame(width: 1)
+                    .padding(.vertical, 4)
+                ManaCurveView(curve: curve)
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
         .padding(12)
         .overlayPanel()
     }
@@ -51,6 +67,106 @@ private struct RatingBadge: View {
                     .background(Color.black.opacity(0.85), in: Capsule())
                     .offset(y: -9)
             }
+        }
+    }
+}
+
+private struct PackageView: View {
+    let package: PackageInfo
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                Image(systemName: "shippingbox.fill")
+                    .font(.system(size: 9))
+                Text("PACKAGE")
+                    .font(.system(size: 9, weight: .bold, design: .rounded))
+                    .tracking(0.6)
+                Spacer(minLength: 2)
+                if let winRate = package.winRate {
+                    Text(String(format: "%.1f%%", winRate))
+                        .font(.system(size: 10, weight: .heavy, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(winRate >= 50 ? OverlayStyle.positive : OverlayStyle.negative)
+                }
+            }
+            .foregroundStyle(.white.opacity(0.7))
+
+            ForEach(package.cards, id: \.self) { card in
+                HStack(spacing: 4) {
+                    if let cost = card.cost { ManaGem(cost: cost, size: 14) }
+                    Text(card.name)
+                        .font(.system(size: 10, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.9))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 2)
+                    Text(card.label ?? "–")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(card.tier.map(OverlayStyle.tierColor) ?? .white.opacity(0.5))
+                }
+            }
+        }
+        .padding(7)
+        .overlayTile()
+    }
+}
+
+private struct ManaCurveView: View {
+    let curve: ManaCurve
+    private let barHeight: CGFloat = 54
+
+    private var scale: Double {
+        max(Double(curve.counts.max() ?? 0), curve.targets.max() ?? 0, 1)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 4) {
+                Image(systemName: "chart.bar.fill").font(.system(size: 9))
+                Text("CURVE")
+                    .font(.system(size: 9, weight: .bold, design: .rounded))
+                    .tracking(0.6)
+                Spacer(minLength: 2)
+                Text("\(curve.total)")
+                    .font(.system(size: 10, weight: .heavy, design: .rounded))
+            }
+            .foregroundStyle(.white.opacity(0.7))
+
+            HStack(alignment: .bottom, spacing: 4) {
+                ForEach(Array(ManaCurve.buckets.enumerated()), id: \.offset) { index, bucket in
+                    bar(count: curve.counts[index], target: curve.targets[index],
+                        highlighted: curve.highlighted.contains(bucket), label: ManaCurve.label(for: bucket))
+                }
+            }
+        }
+        .frame(width: 132)
+    }
+
+    private func bar(count: Int, target: Double, highlighted: Bool, label: String) -> some View {
+        // Same rule as the "Curve ↑" chip: at least one card under the target.
+        let short = Double(count) <= target - 1
+        let color = highlighted ? OverlayStyle.gold : (short ? OverlayStyle.warning : OverlayStyle.mana)
+        return VStack(spacing: 3) {
+            Text("\(count)")
+                .font(.system(size: 9, weight: .bold, design: .rounded))
+                .foregroundStyle(.white.opacity(count > 0 ? 0.85 : 0.35))
+            ZStack(alignment: .bottom) {
+                RoundedRectangle(cornerRadius: 3).fill(Color.white.opacity(0.07))
+                RoundedRectangle(cornerRadius: 3)
+                    .fill(LinearGradient(colors: [color, color.opacity(0.55)], startPoint: .top, endPoint: .bottom))
+                    .frame(height: barHeight * CGFloat(Double(count) / scale))
+                // Target for the deck's size so far.
+                Rectangle()
+                    .fill(Color.white.opacity(0.7))
+                    .frame(height: 1.5)
+                    .offset(y: -barHeight * CGFloat(target / scale))
+            }
+            .frame(width: 14, height: barHeight)
+            Text(label)
+                .font(.system(size: 9, weight: .semibold, design: .rounded))
+                .foregroundStyle(highlighted ? OverlayStyle.gold : .white.opacity(0.6))
         }
     }
 }
