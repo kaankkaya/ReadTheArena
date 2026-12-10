@@ -5,47 +5,52 @@ struct DraftOverlayView: View {
     /// Synergy chips keyed by card id.
     var synergies: [String: [SynergyHint]] = [:]
 
+    /// Highest score among the shown options; display only.
+    private var bestScore: Double? { ratings.map(\.score).max() }
+
     var body: some View {
-        HStack(alignment: .top, spacing: 16) {
+        HStack(alignment: .top, spacing: 12) {
             ForEach(ratings) { rating in
-                VStack(spacing: 4) {
-                    RatingBadge(rating: rating)
+                VStack(spacing: 6) {
+                    RatingBadge(rating: rating, isBest: ratings.count > 1 && rating.score == bestScore)
                     ForEach(synergies[rating.card.id] ?? [], id: \.self) { hint in
                         SynergyChip(hint: hint)
                     }
                 }
-                .frame(width: 96)
+                .frame(width: 116)
             }
         }
         .padding(12)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .overlayPanel()
     }
 }
 
 private struct RatingBadge: View {
     let rating: CardRating
+    let isBest: Bool
+
+    private var color: Color { OverlayStyle.tierColor(rating.tier) }
 
     var body: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 2) {
             Text(rating.tier.rawValue)
-                .font(.system(size: 28, weight: .black))
-                .foregroundStyle(tierColor)
-            Text(String(format: "%.0f", rating.score))
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(.system(size: 30, weight: .black, design: .rounded))
+                .foregroundStyle(LinearGradient(colors: [color, color.opacity(0.7)],
+                                                startPoint: .top, endPoint: .bottom))
+                .shadow(color: color.opacity(0.5), radius: 6)
+            Text(rating.scoreLabel)
+                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(.white.opacity(0.8))
         }
-        .frame(width: 60, height: 60)
-        .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
-    }
-
-    private var tierColor: Color {
-        switch rating.tier {
-        case .S: .yellow
-        case .A: .green
-        case .B: .mint
-        case .C: .orange
-        case .D: .red
-        case .F: .gray
+        .frame(width: 72, height: 66)
+        .overlayTile(accent: color, highlighted: isBest)
+        .overlay(alignment: .top) {
+            if isBest {
+                OverlayTag(text: "BEST", symbol: "crown.fill", color: OverlayStyle.gold)
+                    .background(Color.black.opacity(0.85), in: Capsule())
+                    .offset(y: -9)
+            }
         }
     }
 }
@@ -54,29 +59,34 @@ private struct SynergyChip: View {
     let hint: SynergyHint
 
     var body: some View {
-        Text(hint.label)
-            .font(.system(size: 11, weight: .semibold))
-            .lineLimit(1)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .foregroundStyle(.white)
-            .background(color.opacity(0.75), in: Capsule())
+        OverlayTag(text: hint.label, symbol: symbol, color: color)
+    }
+
+    private var symbol: String {
+        switch hint.kind {
+        case .payoff:  "link"
+        case .enabler: "arrow.up.right"
+        case .curve:   "chart.bar.fill"
+        }
     }
 
     private var color: Color {
         switch hint.kind {
-        case .payoff:  .purple
-        case .enabler: .blue
-        case .curve:   .teal
+        case .payoff:  Color(red: 0.78, green: 0.55, blue: 1.0)
+        case .enabler: Color(red: 0.45, green: 0.70, blue: 1.0)
+        case .curve:   Color(red: 0.35, green: 0.85, blue: 0.80)
         }
     }
 }
 
 #Preview {
     DraftOverlayView(ratings: [
-        CardRating(card: Card(id: "1", name: "Fireball", hearthstoneClass: "Mage"), score: 88, tier: .A),
-        CardRating(card: Card(id: "2", name: "Sheep", hearthstoneClass: "Mage"), score: 42, tier: .C),
-        CardRating(card: Card(id: "3", name: "Pyroblast", hearthstoneClass: "Mage"), score: 95, tier: .S),
+        CardRating(card: Card(id: "1", name: "Fireball", hearthstoneClass: "Mage"), score: 88, tier: .B),
+        CardRating(card: Card(id: "2", name: "Sheep", hearthstoneClass: "Mage"), score: 62, tier: .D),
+        CardRating(card: Card(id: "3", name: "Pyroblast", hearthstoneClass: "Mage"), score: 104, tier: .S),
+    ], synergies: [
+        "1": [SynergyHint(kind: .payoff(count: 3), topic: "Dragon"), SynergyHint(kind: .curve, topic: "")],
+        "3": [SynergyHint(kind: .enabler(count: 2), topic: "Fire")],
     ])
-    .padding()
+    .padding(30)
 }
