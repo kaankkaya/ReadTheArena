@@ -9,7 +9,7 @@ struct RTAApp: App {
             MenuBarView()
                 .environment(appDelegate)
         } label: {
-            MenuBarIconView()
+            MenuBarIconView(isPaused: appDelegate.isPaused)
         }
     }
 }
@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private let dataSource        = HearthArenaDataSource()
     private let heroStatsSource   = HSReplayHeroStatsDataSource()
+    private let metadataSource    = HearthstoneJSONDataSource()
     private let overlayController = OverlayWindowController()
     private var coordinator: DraftCoordinator?
 
@@ -32,11 +33,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { await bootstrap() }
     }
 
-    var isScanning: Bool { coordinator?.isRunning ?? false }
+    /// Stored rather than read from the coordinator so SwiftUI observes it.
+    private(set) var isPaused = false
 
     func toggleScanning() {
         guard let coordinator else { return }
-        coordinator.isRunning ? coordinator.stop() : coordinator.start()
+        if coordinator.isRunning {
+            coordinator.stop()
+            isPaused = true
+            status = .paused
+        } else {
+            coordinator.start()
+            isPaused = false
+            status = .scanning
+        }
     }
 
     func openScreenRecordingSettings() {
@@ -57,7 +67,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             status = .refreshing
             do {
                 try await dataSource.refresh()
-                status = .scanning
+                status = isPaused ? .paused : .scanning
+            } catch {
+                status = .error(error.localizedDescription)
+            }
+        }
+    }
+
+    func refreshSynergyData() {
+        Task {
+            let previous = status
+            status = .refreshing
+            do {
+                try await metadataSource.refresh()
+                status = previous
             } catch {
                 status = .error(error.localizedDescription)
             }
@@ -74,11 +97,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         status = .loadingRatings
+        // Warm the synergy metadata so the first draft overlay does not wait on a 3 MB download.
+        Task { [metadataSource] in _ = try? await metadataSource.metadata() }
         do {
             try await dataSource.refresh()
             let ratingService = CardRatingService(dataSource: dataSource)
             let coordinator = DraftCoordinator(ratingService: ratingService,
                                                heroStatsService: HeroStatsService(dataSource: heroStatsSource),
+                                               synergyService: SynergyService(dataSource: metadataSource),
                                                overlayController: overlayController)
             coordinator.onPermissionDenied = { [weak self] in self?.status = .needsPermission }
             self.coordinator = coordinator
@@ -98,6 +124,7 @@ enum AppStatus: Equatable {
     case loadingRatings
     case refreshing
     case scanning
+    case paused
     case needsPermission
     case error(String)
 
@@ -107,6 +134,7 @@ enum AppStatus: Equatable {
         case .loadingRatings: return "Loading ratings…"
         case .refreshing:     return "Refreshing…"
         case .scanning:       return "Scanning"
+        case .paused:         return "Paused"
         case .needsPermission: return "Screen Recording permission required"
         case .error(let msg): return "Error: \(msg)"
         }
@@ -116,15 +144,35 @@ enum AppStatus: Equatable {
 // MARK: - MenuBarIconView
 
 private struct MenuBarIconView: View {
+    let isPaused: Bool
+
     var body: some View {
-        ZStack {
-            Color.clear
-            Image(.modeClassic)
-                .resizable()
-                .scaledToFit()
+        if isPaused {
+            // The menu bar renders template images monochrome, so the red icon is a pre-tinted bitmap.
+            Image(nsImage: Self.pausedIcon)
+        } else {
+            ZStack {
+                Color.clear
+                Image(.modeClassic)
+                    .resizable()
+                    .scaledToFit()
+            }
+            .frame(width: 16, height: 16)
         }
-        .frame(width: 16, height: 16)
     }
+
+    private static let pausedIcon: NSImage = {
+        let size = NSSize(width: 16, height: 16)
+        let base = NSImage(resource: .modeClassic)
+        let image = NSImage(size: size, flipped: false) { rect in
+            base.draw(in: rect)
+            NSColor.systemRed.set()
+            rect.fill(using: .sourceAtop)
+            return true
+        }
+        image.isTemplate = false
+        return image
+    }()
 }
 
 // MARK: - MenuBarView
@@ -157,7 +205,7 @@ private struct MenuBarView: View {
                 Divider()
             }
 
-            Button(delegate.isScanning ? "Pause Scanning" : "Resume Scanning") {
+            Button(delegate.isPaused ? "Resume Scanning" : "Pause Scanning") {
                 delegate.toggleScanning()
             }
             .disabled(delegate.status == .loadingRatings || delegate.status == .needsPermission)
@@ -166,6 +214,11 @@ private struct MenuBarView: View {
                 delegate.refreshRatings()
             }
             .disabled(delegate.status == .loadingRatings || delegate.status == .refreshing)
+
+            Button("Refresh Synergy Data") {
+                delegate.refreshSynergyData()
+            }
+            .disabled(delegate.status == .refreshing)
 
             Divider()
 

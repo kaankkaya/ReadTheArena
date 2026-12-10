@@ -41,12 +41,13 @@ The experience is entirely passive — the player never touches the app during a
 | Overlay display | Render pick ratings as a transparent overlay on the game window |
 | Draft tracking | Tail Hearthstone's `Arena.log` to track hero, picks and deck; menu bar shows class, card count and average rating |
 | Hero stats | On the hero (class) selection screen, show each offered class's Arena win rate and pick rate |
+| Redraft swaps | On the redraft discard screen ("Discard 5 cards from your deck"), a panel at the right edge of the game window pairs each new pick with the deck card to discard |
+| Synergy hints | Under each offered card, chips show its tribe, spell school, card type and keyword synergy with the cards already drafted and whether it fills a gap in the mana curve |
 | Auto-hide | Overlay disappears when the draft screen is no longer visible |
 
 ### Post-MVP
 
 - Draft history log (cards seen, picks made, final deck)
-- Synergy hints (e.g. "good with your current picks")
 - User-configurable rating source (e.g. pick HSReplay vs. Hearth Arena data)
 - Hotkey to show/hide overlay manually
 
@@ -130,6 +131,59 @@ Arena class win rates and pick rates come from **HSReplay**: `GET https://hsrepl
 
 Implemented by `HSReplayHeroStatsDataSource` (`HeroStatsDataSource` protocol) and `HeroStatsService`.
 
+### Card metadata (HearthstoneJSON)
+
+Synergy hints need card details that the tier list does not have. They come from **HearthstoneJSON**: `GET https://api.hearthstonejson.com/v1/latest/enUS/cards.collectible.json` (JSON, no auth, ~3 MB).
+
+| Step | Detail |
+|---|---|
+| Fetch | `URLSession` GET; only `id`, `name`, `cost`, `type`, `races`/`race`, `spellSchool`, `mechanics`, `text` are kept |
+| Cache | Written to `Application Support/<bundle id>/card_metadata.json` with a `fetchedAt` timestamp |
+| Refresh rule | Refetched when the cache is missing or older than 7 days. A failed fetch is not retried for 1 hour; stale data is used meanwhile |
+| Manual | Menu bar item "Refresh Synergy Data" forces a refetch |
+
+Card ids match both `Arena.log` picks and HearthArena card image ids.
+
+Synergy rules (`SynergyService`), shown as chips under each rating badge; the HearthArena score itself is never changed.
+
+Each **topic** has *members* (cards that provide it) and *payoffs* (cards that reward it):
+
+| Topics | Members | Payoffs |
+|---|---|---|
+| Tribes (Beast, Dragon, Mech, Murloc, Demon, Elemental, Pirate, Naga, Undead, Totem, Quilboar, Draenei) | Cards of the tribe (`ALL` counts for every tribe) or text that generates it ("Summon a 2/2 Dragon", "Discover a Beast") | Text that rewards it: "your/friendly/each X", "X you're holding/control", "if you're holding a X", "draw a X", "after you play a X", "for each X", "X costs"; Magnetic counts as a Mech payoff |
+| Spell schools (Fire, Frost, Arcane, Nature, Shadow, Holy, Fel) | Spells of the school or text that generates them | Same wording with "X spell" |
+| Spell | Spells or text that generates them | Spellburst, Spell Damage, or spell payoff wording (school-prefixed spells excluded) |
+| Weapon | Weapons | "your weapon", "if you have a weapon", "draw a weapon" |
+| Deathrattle, Battlecry, Secret | Cards with the keyword (Deathrattle/Secret also from text granting it) | Wording that names the keyword, after removing the card's own "Deathrattle:" / "Battlecry:" / "Secret:" label |
+| Divine Shield, Taunt | Cards with the keyword (Divine Shield also from text granting it) | "minions with X", "loses X", "draw a X minion"; granting text is never a payoff |
+| Overload, Freeze | Cards with the keyword or that freeze | "Overloaded" / "Unlock", "Frozen" |
+| Excavate, Imbue, Starship | Cards with the keyword | Same as members: these cards reward each other |
+
+| Chip | Rule |
+|---|---|
+| Payoff (e.g. `Dragon ×3`) | The option is a payoff and the deck has N members |
+| Enabler (e.g. `Holy ↑2`) | The option is a member and the deck has N payoffs (not shown when the option is itself a payoff of the same topic) |
+| `Curve ↑` | After 5+ picks, the deck has at least one card fewer at the option's cost than the target Arena curve predicts for its size |
+
+At most 3 chips per card: strongest synergies first (higher count, payoffs before enablers on ties); a `Curve ↑` chip always keeps its slot.
+
+### Redraft swap suggestions
+
+After a loss the player redrafts: picks 5 new cards (logged as `Client chooses`), then discards 5 cards from the deck on an "Edit Your Deck" screen. The discard is **not** logged; the mode is already `ACTIVE_DRAFT_DECK` while that screen shows.
+
+| Step | Detail |
+|---|---|
+| Log gate | `OnRedraftBegin` starts a redraft; its picks are tracked separately. Scene `DRAFT` + redraft picks + mode `ACTIVE_DRAFT_DECK` means the discard screen may be showing |
+| OCR confirm | Every 2 s while gated, OCR looks for "Discard N cards". The panel is shown once, and hidden when the prompt disappears. After 15 misses without ever seeing it, OCR stops for that redraft |
+| End | A deck snapshot after the redraft picks, `IN_REWARDS` or `NO_ACTIVE_DRAFT` ends the redraft |
+
+Swap logic (`SwapAdvisor`), over the pre-redraft deck (from the deck snapshot, so duplicates count once) plus the new picks:
+
+1. Keep value per deck card = HearthArena class score (60 if unrated) + 3 × synergy links with the rest of the deck (picks included, capped at 5) − 6 when its mana slot is crowded (more than one card over the target curve scaled to the deck size).
+2. The N lowest keep values are discarded (N = number of picks).
+3. Picks, best score first, are each paired with the discard candidate closest in mana cost, so the curve stays put.
+4. Each row shows `+ pick`, `− discard`, the score delta, and reasons: "No synergy", "N-drop crowded", "Score X" / "Unrated".
+
 ### Arena.log
 
 Hearthstone writes `Arena.log` to `/Applications/Hearthstone/Logs/Hearthstone_<timestamp>/` when `[Arena]` logging is enabled in `~/Library/Preferences/Blizzard/Hearthstone/log.config`. The app reads it read-only (sandbox temporary exception) and does not modify `log.config`.
@@ -137,7 +191,7 @@ Hearthstone writes `Arena.log` to `/Applications/Hearthstone/Logs/Hearthstone_<t
 - Logged: draft start, hero chosen, each pick (`Client chooses: Name (CARD_ID)`), full deck snapshot on resume, draft mode.
 - Not logged: the three options currently offered — those still come from OCR.
 - `LoadingScreen.log` gives scene changes (`OnSceneLoaded() … currMode=DRAFT`), but not picks.
-- OCR gating: OCR runs only while scene is `DRAFT` and draft mode is `DRAFTING`/`REDRAFTING`, and only until the current options are recognized. A change in deck id, hero or pick count (from `Arena.log`) re-arms it. Results containing the just-picked card are treated as stale. Without logs, the app falls back to scanning every second.
+- OCR gating: OCR runs only while scene is `DRAFT` and draft mode is `DRAFTING`/`REDRAFTING`, and only until the current options are recognized. A change in deck id, hero or pick count (from `Arena.log`) re-arms it. Only text left of the "Your Deck" list (normalized x < 0.72) is matched as options, so deck-list names never stand in for unreadable option names. Within 4 s of a pick, a card in the same slot as the previous overlay means the old options are still animating out; after that only an identical set counts as stale. Without logs, the app falls back to scanning every second.
 - Card ids are resolved to HearthArena ratings via the card render URL id on the tier list page.
 
 ### Dependencies

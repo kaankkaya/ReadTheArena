@@ -31,6 +31,7 @@ See [PROD_SPEC.md](PROD_SPEC.md) for the full product specification, user flow, 
 | OCR | Apple Vision (`VNRecognizeTextRequest`) | On-device, no API key needed |
 | Card data | heartharena.com/tierlist (HTML crawl) | Fetched at launch, cached in memory for 24h |
 | Hero stats | hsreplay.net `/api/v1/arena/classes_stats/` (JSON) | Cached on disk, fetched at most once per day |
+| Card metadata | api.hearthstonejson.com `cards.collectible.json` | Synergy hints; cached on disk, refetched weekly or from the menu |
 | HTML parsing | SwiftSoup (SPM) | Only external dependency |
 | Networking | URLSession | Built-in, no auth needed for tierlist page |
 | Overlay window | `NSPanel` (non-activating, always-on-top) | Transparent, click-through, never steals focus |
@@ -76,11 +77,17 @@ RTA/
 │   │   ├── HeroStatsDataSource.swift     # HeroStatsDataSource + HeroStatsFetcher protocols
 │   │   ├── HSReplayHeroStatsFetcher.swift    # HSReplay classes_stats fetch + parse
 │   │   ├── HSReplayHeroStatsDataSource.swift # Disk cache, max one fetch per day
-│   │   └── HeroStatsService.swift        # Detects hero screen from OCR, returns stats
+│   │   ├── HeroStatsService.swift        # Detects hero screen from OCR, returns stats
+│   │   ├── CardMetadata.swift            # Metadata model, index, data source + fetcher protocols
+│   │   ├── HearthstoneJSONFetcher.swift  # HearthstoneJSON fetch + parse
+│   │   ├── HearthstoneJSONDataSource.swift # Disk cache, weekly refetch, manual refresh
+│   │   ├── SynergyService.swift          # Tribe/school/keyword/curve synergy chips
+│   │   └── SwapAdvisor.swift             # Redraft: which deck card to discard for each pick
 │   ├── Overlay/
 │   │   ├── OverlayWindowController.swift  # NSPanel management (@MainActor)
 │   │   ├── DraftOverlayView.swift         # SwiftUI rating badges
-│   │   └── HeroOverlayView.swift          # Hero win/pick rate badges
+│   │   ├── HeroOverlayView.swift          # Hero win/pick rate badges
+│   │   └── SwapOverlayView.swift          # Redraft swap panel (right edge of the window)
 │   └── Assets.xcassets
 └── RTATests/
     ├── GameLog/
@@ -89,7 +96,10 @@ RTA/
     │   └── VisionOCRServiceTests.swift
     └── Cards/
         ├── CardRatingServiceTests.swift
-        └── HeroStatsTests.swift
+        ├── HearthArenaCrawlerTests.swift
+        ├── HeroStatsTests.swift
+        ├── SwapAdvisorTests.swift
+        └── SynergyTests.swift
 ```
 
 **Note:** Files in `Capture/`, `OCR/`, `Cards/`, `Overlay/`, and `RTATests/` were created on the filesystem. Add them to the Xcode project via **File → Add Files to "RTA"** (select the folders, check "Create groups").
