@@ -10,7 +10,8 @@ actor CardRatingService {
     }
 
     /// Returns ratings for the given OCR strings using exact match first, fuzzy match as fallback.
-    func ratings(for ocrTexts: [String]) async throws -> [CardRating] {
+    /// Scores are specific to `heroClass` when it is known.
+    func ratings(for ocrTexts: [String], heroClass: HeroClass? = nil) async throws -> [CardRating] {
         let all = try await dataSource.allCards()
         var results: [CardRating] = []
         var usedIDs = Set<String>()
@@ -19,7 +20,7 @@ actor CardRatingService {
             let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard clean.count >= 3 else { continue }
 
-            if let rating = try await dataSource.rating(for: clean), !usedIDs.contains(rating.id) {
+            if let rating = try await dataSource.rating(for: clean, heroClass: heroClass), !usedIDs.contains(rating.id) {
                 results.append(rating)
                 usedIDs.insert(rating.id)
                 continue
@@ -27,7 +28,7 @@ actor CardRatingService {
 
             // Fuzzy fallback
             if let match = bestFuzzyMatch(for: clean, in: all, usedIDs: usedIDs),
-               let rating = try await dataSource.rating(for: match.name) {
+               let rating = try await dataSource.rating(for: match.name, heroClass: heroClass) {
                 results.append(rating)
                 usedIDs.insert(rating.id)
             }
@@ -36,22 +37,36 @@ actor CardRatingService {
         return results
     }
 
+    /// Ratings for game card ids as logged in Arena.log; unknown ids are skipped.
+    func ratings(forCardIDs cardIDs: [String], heroClass: HeroClass? = nil) async throws -> [CardRating] {
+        var results: [CardRating] = []
+        for id in cardIDs {
+            if let rating = try await dataSource.rating(forCardID: id, heroClass: heroClass) { results.append(rating) }
+        }
+        return results
+    }
+
     // MARK: - Fuzzy matching
 
     private func bestFuzzyMatch(for query: String, in cards: [Card], usedIDs: Set<String>) -> Card? {
-        let q = query.lowercased()
+        let q = Self.normalize(query)
         var bestCard: Card?
         var bestSim = similarityThreshold
 
         for card in cards {
             guard !usedIDs.contains(card.id) else { continue }
-            let sim = similarity(q, card.name.lowercased())
+            let sim = similarity(q, Self.normalize(card.name))
             if sim > bestSim {
                 bestSim = sim
                 bestCard = card
             }
         }
         return bestCard
+    }
+
+    /// OCR often drops or invents punctuation ("Amitut, Keeper" → "Amrat Keeper"), so compare letters, digits and spaces only.
+    static func normalize(_ text: String) -> String {
+        String(text.lowercased().filter { $0.isLetter || $0.isNumber || $0 == " " })
     }
 
     /// Normalized similarity: 1 - (levenshtein / maxLength)
