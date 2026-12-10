@@ -2,11 +2,19 @@ import SwiftUI
 
 struct DraftOverlayView: View {
     let ratings: [CardRating]
+    /// Synergy chips keyed by card id.
+    var synergies: [String: [SynergyHint]] = [:]
 
     var body: some View {
-        HStack(spacing: 16) {
+        HStack(alignment: .top, spacing: 16) {
             ForEach(ratings) { rating in
-                RatingBadge(rating: rating)
+                VStack(spacing: 4) {
+                    RatingBadge(rating: rating)
+                    ForEach(synergies[rating.card.id] ?? [], id: \.self) { hint in
+                        SynergyChip(hint: hint)
+                    }
+                }
+                .frame(width: 96)
             }
         }
         .padding(12)
@@ -38,6 +46,28 @@ private struct RatingBadge: View {
         case .C: .orange
         case .D: .red
         case .F: .gray
+        }
+    }
+}
+
+private struct SynergyChip: View {
+    let hint: SynergyHint
+
+    var body: some View {
+        Text(hint.label)
+            .font(.system(size: 11, weight: .semibold))
+            .lineLimit(1)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .foregroundStyle(.white)
+            .background(color.opacity(0.75), in: Capsule())
+    }
+
+    private var color: Color {
+        switch hint.kind {
+        case .payoff:  .purple
+        case .enabler: .blue
+        case .curve:   .teal
         }
     }
 }
