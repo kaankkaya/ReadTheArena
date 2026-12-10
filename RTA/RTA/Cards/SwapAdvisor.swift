@@ -13,7 +13,9 @@ nonisolated struct SwapCard: Sendable, Equatable {
 
 /// One suggested swap on the redraft discard screen: keep `incoming`, discard `outgoing`.
 nonisolated struct SwapSuggestion: Sendable, Equatable, Identifiable {
-    var id: String { incoming.id + ">" + outgoing.id }
+    /// Position in the suggestion list; decks can hold two copies, so card ids alone may repeat.
+    let index: Int
+    var id: Int { index }
     let incoming: SwapCard
     let outgoing: SwapCard
     /// Why `outgoing` is a discard candidate, e.g. "No synergy", "3-drop crowded", "Score 58".
@@ -32,6 +34,7 @@ nonisolated struct SwapSuggestion: Sendable, Equatable, Identifiable {
 /// rest of the deck (new picks included), minus a penalty when its mana slot is crowded. The lowest
 /// values are discarded; each is paired with the pick closest in mana cost, so the curve stays put.
 nonisolated enum SwapAdvisor {
+    /// Used when no deck card has a score; unrated cards otherwise get the deck's median.
     static let defaultScore: Double = 60
     static let linkBonus: Double = 3
     static let maxLinks = 5
@@ -44,35 +47,43 @@ nonisolated enum SwapAdvisor {
             Double(count) > crowdLimit(bucket: bucket, deckSize: all.count) ? bucket : nil
         })
 
+        // An unrated card is unknown, not weak: the median keeps it out of the discards unless the rest is strong.
+        let median = medianScore(deck.compactMap(\.score)) ?? defaultScore
+
         let evaluated = deck.enumerated().map { offset, card in
             let others = all.enumerated().filter { $0.offset != offset }.compactMap(\.element.meta)
             let links = card.meta.map { SynergyService.links(of: $0, with: others) }
             let crowded = card.cost.map { crowdedBuckets.contains(SynergyService.curveBucket($0)) } ?? false
-            var value = card.score ?? defaultScore
+            var value = card.score ?? median
             value += linkBonus * Double(min(links ?? 0, maxLinks))
             if crowded { value -= crowdPenalty }
             return (card: card, value: value, links: links, crowded: crowded)
         }
 
-        var discards = Array(evaluated.sorted { $0.value < $1.value }.prefix(picks.count))
+        // On equal value, discard a known-weak card before an unrated one.
+        var discards = Array(evaluated.sorted {
+            $0.value != $1.value ? $0.value < $1.value : ($0.card.score != nil && $1.card.score == nil)
+        }.prefix(picks.count))
         var suggestions: [SwapSuggestion] = []
 
-        for pick in picks.sorted(by: { ($0.score ?? defaultScore) > ($1.score ?? defaultScore) }) {
+        for pick in picks.sorted(by: { ($0.score ?? median) > ($1.score ?? median) }) {
             guard !discards.isEmpty else { break }
             let best = discards.indices.min { lhs, rhs in
                 let l = costDistance(pick, discards[lhs].card), r = costDistance(pick, discards[rhs].card)
                 return l != r ? l < r : discards[lhs].value < discards[rhs].value
             }!
             let out = discards.remove(at: best)
-            suggestions.append(SwapSuggestion(incoming: pick, outgoing: out.card,
-                                              reasons: reasons(card: out.card, links: out.links, crowded: out.crowded)))
+            suggestions.append(SwapSuggestion(index: suggestions.count, incoming: pick, outgoing: out.card,
+                                              reasons: reasons(card: out.card, links: out.links,
+                                                               crowded: out.crowded, median: median)))
         }
         return suggestions
     }
 
-    static func reasons(card: SwapCard, links: Int?, crowded: Bool) -> [String] {
+    static func reasons(card: SwapCard, links: Int?, crowded: Bool, median: Double) -> [String] {
         var reasons: [String] = []
-        if links == 0 { reasons.append("No synergy") }
+        // Strong cards need no synergy, so only call it out for below-median cards.
+        if links == 0, let score = card.score, score < median { reasons.append("No synergy") }
         if crowded, let cost = card.cost {
             let bucket = SynergyService.curveBucket(cost)
             reasons.append("\(bucket == 7 ? "7+" : String(bucket))-drop crowded")
@@ -88,6 +99,13 @@ nonisolated enum SwapAdvisor {
     /// A mana slot is crowded when it holds more than one card over the target curve scaled to the deck size.
     static func crowdLimit(bucket: Int, deckSize: Int) -> Double {
         (SynergyService.targetCurve[bucket] ?? 0) * Double(deckSize) / 30 + 1
+    }
+
+    static func medianScore(_ scores: [Double]) -> Double? {
+        guard !scores.isEmpty else { return nil }
+        let sorted = scores.sorted()
+        let mid = sorted.count / 2
+        return sorted.count.isMultiple(of: 2) ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid]
     }
 
     static func bucketCounts(_ costs: [Int]) -> [Int: Int] {

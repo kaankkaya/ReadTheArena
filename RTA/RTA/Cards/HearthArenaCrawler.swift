@@ -39,6 +39,13 @@ actor HearthArenaCrawler {
         for section in sections {
             result[section.id()] = try parseCards(in: section)
         }
+        // Some cards (e.g. event cards like Sands of Time) are missing from the tabs and only appear in
+        // the changelog; its "After" score fills those gaps without overriding any tab score.
+        if let changeLog = try doc.select("section#change-log").first() {
+            for (tab, ratings) in try parseChangeLog(in: changeLog) {
+                result[tab, default: [:]].merge(ratings) { tabScore, _ in tabScore }
+            }
+        }
         log.debug("Parsed tabs: \(result.mapValues(\.count))")
         return result
     }
@@ -73,6 +80,33 @@ actor HearthArenaCrawler {
         }
 
         return ratings
+    }
+
+    // Row: <td class="classifications"><i class="class-icon paladin"></i>…</td><td class="card …" data-card-image="…/ID.webp">Name</td>
+    //      <td>Class</td><td>Before</td><td>After</td><td>Change</td>. Updates are listed newest first.
+    private func parseChangeLog(in element: Element) throws -> [String: [String: CardRating]] {
+        var result: [String: [String: CardRating]] = [:]
+        for row in try element.select("tr") {
+            let cells = try row.select("td")
+            guard cells.count >= 5,
+                  let icon = try cells[0].select("i.class-icon").first(),
+                  let tab = try icon.classNames().first(where: { $0 != "class-icon" })
+            else { continue }
+            let cardCell = cells[1]
+            let name = cardCell.ownText().trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty,
+                  let score = Double(try cells[4].text().trimmingCharacters(in: .whitespacesAndNewlines)),
+                  result[tab]?[name] == nil
+            else { continue }
+            let cardModel = Card(
+                id: Self.cardID(fromImageURL: (try? cardCell.attr("data-card-image")) ?? "")
+                    ?? name.lowercased().replacingOccurrences(of: " ", with: "-"),
+                name: name,
+                hearthstoneClass: tab
+            )
+            result[tab, default: [:]][name] = CardRating(card: cardModel, score: score, tier: .init(score: score))
+        }
+        return result
     }
 }
 

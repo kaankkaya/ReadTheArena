@@ -35,6 +35,22 @@ final class SwapAdvisorTests: XCTestCase {
         XCTAssertEqual(swaps.first?.scoreDelta, 14)
     }
 
+    func testUnratedCardIsNotTreatedAsWeak() {
+        let deck = [
+            swapCard("UNRATED", cost: 1, score: nil),
+            swapCard("A", cost: 2, score: 85),
+            swapCard("B", cost: 3, score: 80),
+            swapCard("WEAK", cost: 4, score: 66),
+        ]
+        let swaps = SwapAdvisor.suggest(deck: deck, picks: [swapCard("NEW", cost: 1, score: 90)])
+        XCTAssertEqual(swaps.first?.outgoing.id, "WEAK")
+    }
+
+    func testStrongCardWithoutSynergyHasNoSynergyReason() {
+        let reasons = SwapAdvisor.reasons(card: swapCard("S", cost: 1, score: 95), links: 0, crowded: false, median: 80)
+        XCTAssertEqual(reasons, ["Score 95"])
+    }
+
     func testCrowdedSlotIsFlagged() {
         let deck = (0..<8).map { swapCard("T\($0)", cost: 3, score: 80) } + [swapCard("X", cost: 7, score: 78)]
         let swaps = SwapAdvisor.suggest(deck: deck, picks: [swapCard("NEW", cost: 3, score: 85)])
