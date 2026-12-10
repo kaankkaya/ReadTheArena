@@ -14,16 +14,21 @@ nonisolated struct CardMetadata: Codable, Sendable, Equatable {
     let mechanics: [String]
     /// Card text with markup removed.
     let text: String
+    /// Numeric card id used in deck codes (`Decks.log`).
+    var dbfId: Int? = nil
 }
 
 /// Lookup of card metadata by id, with a name fallback for ratings whose id came from a name slug.
 nonisolated struct CardMetadataIndex: Sendable {
     let byID: [String: CardMetadata]
     let byName: [String: CardMetadata]
+    let byDbfId: [Int: CardMetadata]
 
     init(_ cards: [CardMetadata]) {
         byID   = Dictionary(cards.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         byName = Dictionary(cards.map { ($0.name.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
+        byDbfId = Dictionary(cards.compactMap { card in card.dbfId.map { ($0, card) } },
+                             uniquingKeysWith: { first, _ in first })
     }
 
     func card(id: String, name: String? = nil) -> CardMetadata? {

@@ -24,7 +24,8 @@ nonisolated struct HearthstoneJSONFetcher: CardMetadataFetcher {
                                 races: entry.races ?? entry.race.map { [$0] } ?? [],
                                 spellSchool: entry.spellSchool,
                                 mechanics: entry.mechanics ?? [],
-                                text: cleanText(entry.text ?? ""))
+                                text: cleanText(entry.text ?? ""),
+                                dbfId: entry.dbfId)
         }
     }
 
@@ -47,5 +48,6 @@ nonisolated struct HearthstoneJSONFetcher: CardMetadataFetcher {
         let spellSchool: String?
         let mechanics: [String]?
         let text: String?
+        let dbfId: Int?
     }
 }

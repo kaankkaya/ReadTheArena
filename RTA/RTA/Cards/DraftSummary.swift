@@ -16,11 +16,12 @@ nonisolated struct DraftSummary: Sendable, Equatable {
     }
 
     /// Builds a summary from log state and the ratings resolved for its cards.
-    static func make(from state: ArenaDraftState, ratings: [CardRating]) -> DraftSummary {
+    /// `cardCount` overrides the Arena.log count when the full deck is known from `Decks.log`.
+    static func make(from state: ArenaDraftState, cardCount: Int? = nil, ratings: [CardRating]) -> DraftSummary {
         let scores = ratings.map(\.score)
         return DraftSummary(
             heroClass: state.heroCardID.flatMap(HeroClass.init(heroCardID:)),
-            cardCount: state.cards.count,
+            cardCount: cardCount ?? state.cards.count,
             isDrafting: state.isDrafting,
             averageScore: scores.isEmpty ? nil : scores.reduce(0, +) / Double(scores.count)
         )

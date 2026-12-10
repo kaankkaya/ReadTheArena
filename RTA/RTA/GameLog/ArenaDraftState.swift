@@ -19,6 +19,10 @@ nonisolated struct ArenaDraftState: Sendable, Equatable {
     var inRedraft = false
     /// Cards picked during the current redraft; they are also appended to `cards`.
     var redraftPicks: [DraftedCard] = []
+    /// Log time (seconds since midnight) of the last change to `cards`.
+    var cardsChangedAt: Double?
+    /// Log time of the current redraft's `OnRedraftBegin`.
+    var redraftBeganAt: Double?
 
     /// True while the player is building a deck (first draft or redraft).
     var isDrafting: Bool { mode == "DRAFTING" || mode == "REDRAFTING" }

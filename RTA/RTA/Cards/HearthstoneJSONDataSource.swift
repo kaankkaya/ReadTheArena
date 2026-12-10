@@ -12,7 +12,7 @@ actor HearthstoneJSONDataSource: CardMetadataDataSource {
         let cards: [CardMetadata]
     }
 
-    static let cacheVersion = 2
+    static let cacheVersion = 3
 
     static let maxAge: TimeInterval = 7 * 86_400
     /// Without a backoff a failed fetch would be retried on every pick.
