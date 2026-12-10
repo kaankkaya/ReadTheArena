@@ -42,6 +42,7 @@ final class CardRatingServiceTests: XCTestCase {
 }
 
 private struct StubDataSource: RatingDataSource {
+    func refresh() async throws {}
     private let db: [String: CardRating] = [
         "Fireball":  CardRating(card: Card(id: "CS2_029", name: "Fireball",  hearthstoneClass: "Mage"), score: 85, tier: .A),
         "Pyroblast": CardRating(card: Card(id: "CS2_031", name: "Pyroblast", hearthstoneClass: "Mage"), score: 95, tier: .S),

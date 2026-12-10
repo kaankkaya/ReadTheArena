@@ -5,6 +5,14 @@ struct CardRating: Identifiable, Sendable {
     let card: Card
     let score: Double
     let tier: Tier
+    /// Win rate (%) behind `score` when the source is HSReplay; shown instead of the score.
+    var winRate: Double? = nil
+
+    /// Text shown under the tier letter, e.g. "104" or "55.5%".
+    var scoreLabel: String {
+        if let winRate { return String(format: "%.1f%%", winRate) }
+        return String(format: "%.0f", score)
+    }
 
     enum Tier: String, CaseIterable, Sendable {
         case S, A, B, C, D, F

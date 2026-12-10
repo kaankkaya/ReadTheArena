@@ -46,6 +46,11 @@ actor CardRatingService {
         return results
     }
 
+    /// Names of every card on the tier list (the Arena card pool).
+    func ratedCardNames() async throws -> Set<String> {
+        Set(try await dataSource.allCards().map(\.name))
+    }
+
     /// Looks a card up by id, then by exact name (log ids such as `CORE_…` can differ from tier list ids).
     func rating(forCardID cardID: String, name: String?, heroClass: HeroClass?) async throws -> CardRating? {
         if let rating = try await dataSource.rating(forCardID: cardID, heroClass: heroClass) { return rating }
