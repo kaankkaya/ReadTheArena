@@ -11,6 +11,15 @@ nonisolated struct GameLogSnapshot: Sendable, Equatable {
     /// The player is on a screen that offers heroes or cards.
     var isChoosing: Bool { scene == "DRAFT" && draft?.isDrafting == true }
 
+    /// The redraft discard screen may be showing; OCR confirms it.
+    var mayBeDiscarding: Bool { scene == "DRAFT" && draft?.awaitsDiscard == true }
+
+    /// Identifies one redraft's discard step.
+    var discardKey: String {
+        guard let draft else { return "" }
+        return "\(draft.deckID ?? "-")|" + draft.redraftPicks.map(\.cardID).joined(separator: ",")
+    }
+
     /// Changes whenever a new set of options appears: draft start, hero pick, or card pick.
     var choiceKey: String {
         guard let draft else { return "" }

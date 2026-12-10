@@ -9,24 +9,37 @@ nonisolated enum ArenaLogParser {
             state = ArenaDraftState(deckID: id, mode: state.mode)
         } else if let id = value(after: "DraftManager.OnRedraftBegin - Got new redraft deck with ID: ", in: line) {
             state.deckID = id
+            state.inRedraft = true
+            state.redraftPicks = []
         } else if let rest = value(after: "DraftManager.OnChoicesAndContents - Draft Deck ID: ", in: line) {
             // A full deck snapshot follows (logged on resume), so start the card list over.
             let parts = rest.components(separatedBy: ", Hero Card = ")
             state.deckID = parts.first
             state.heroCardID = parts.count > 1 ? parts[1] : state.heroCardID
             state.cards = []
+            // A snapshot after redraft picks means the discard happened; the snapshot is the final deck.
+            if !state.redraftPicks.isEmpty {
+                state.inRedraft = false
+                state.redraftPicks = []
+            }
         } else if let id = value(after: "DraftManager.OnChoicesAndContents - Draft deck contains card ", in: line) {
             state.cards.append(DraftedCard(cardID: id, name: nil))
         } else if let hero = value(after: "DraftManager.OnChosen(): hero=", in: line) {
             state.heroCardID = hero
         } else if let mode = value(after: "SetDraftMode - ", in: line) {
             state.mode = mode
+            if mode == "NO_ACTIVE_DRAFT" || mode == "IN_REWARDS" {
+                state.inRedraft = false
+                state.redraftPicks = []
+            }
         } else if let choice = value(after: "Client chooses: ", in: line), let pick = parseChoice(choice) {
             if pick.cardID.hasPrefix("HERO_") {
                 state.heroCardID = pick.cardID
                 state.heroName = pick.name
             } else {
-                state.cards.append(DraftedCard(cardID: pick.cardID, name: pick.name))
+                let card = DraftedCard(cardID: pick.cardID, name: pick.name)
+                state.cards.append(card)
+                if state.inRedraft { state.redraftPicks.append(card) }
             }
         }
     }

@@ -146,3 +146,60 @@ final class GameLogSnapshotTests: XCTestCase {
         XCTAssertFalse(GameLogSnapshot(scene: nil, draft: nil).isAvailable)
     }
 }
+
+final class RedraftLogTests: XCTestCase {
+    private func parse(_ lines: [String]) -> ArenaDraftState {
+        var state = ArenaDraftState()
+        lines.forEach { ArenaLogParser.apply($0, to: &state) }
+        return state
+    }
+
+    /// Real sequence from a redraft: snapshot, picks, then ACTIVE while the discard screen shows.
+    private let redraft = [
+        "D 05:24:40.6 SetDraftMode - REDRAFTING",
+        "D 05:24:47.2 DraftManager.OnRedraftBegin - Got new redraft deck with ID: 63",
+        "D 05:24:47.3 DraftManager.OnChoicesAndContents - Draft Deck ID: 62, Hero Card = HERO_04al_Uther",
+        "D 05:24:47.3 DraftManager.OnChoicesAndContents - Draft deck contains card BE_229",
+        "D 05:24:47.3 DraftManager.OnChoicesAndContents - Draft deck contains card WW_342",
+        "D 05:25:13.6 Client chooses: Neon Innovation (TIME_016)",
+        "D 05:25:52.3 Client chooses: Angry Helhound (TTN_713)",
+        "D 05:26:20.1 SetDraftMode - ACTIVE_DRAFT_DECK",
+    ]
+
+    func testRedraftPicksAwaitDiscard() {
+        let state = parse(redraft)
+        XCTAssertTrue(state.awaitsDiscard)
+        XCTAssertEqual(state.redraftPicks.map(\.cardID), ["TIME_016", "TTN_713"])
+        XCTAssertEqual(state.preRedraftCards.map(\.cardID), ["BE_229", "WW_342"])
+    }
+
+    func testNotAwaitingDiscardWhilePicking() {
+        XCTAssertFalse(parse(Array(redraft.dropLast())).awaitsDiscard)
+    }
+
+    func testSnapshotAfterPicksEndsRedraft() {
+        let state = parse(redraft + [
+            "D 06:00:00.0 DraftManager.OnChoicesAndContents - Draft Deck ID: 62, Hero Card = HERO_04al_Uther",
+            "D 06:00:00.0 DraftManager.OnChoicesAndContents - Draft deck contains card TIME_016",
+        ])
+        XCTAssertFalse(state.awaitsDiscard)
+        XCTAssertTrue(state.redraftPicks.isEmpty)
+    }
+
+    func testRunEndClearsRedraft() {
+        XCTAssertFalse(parse(redraft + ["D 06:00:00.0 SetDraftMode - IN_REWARDS"]).inRedraft)
+    }
+
+    func testSnapshotDiscardFlags() {
+        let draft = parse(redraft)
+        XCTAssertTrue(GameLogSnapshot(scene: "DRAFT", draft: draft).mayBeDiscarding)
+        XCTAssertFalse(GameLogSnapshot(scene: "GAMEPLAY", draft: draft).mayBeDiscarding)
+    }
+
+    @MainActor
+    func testDiscardPromptDetection() {
+        XCTAssertTrue(DraftCoordinator.isDiscardPrompt(["Edit Your Deck", "Discard 5 cards from your deck:"]))
+        XCTAssertTrue(DraftCoordinator.isDiscardPrompt(["Discard 1 card from your deck:"]))
+        XCTAssertFalse(DraftCoordinator.isDiscardPrompt(["Choose a card for your deck:", "Discard"]))
+    }
+}

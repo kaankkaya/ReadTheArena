@@ -46,6 +46,13 @@ actor CardRatingService {
         return results
     }
 
+    /// Looks a card up by id, then by exact name (log ids such as `CORE_…` can differ from tier list ids).
+    func rating(forCardID cardID: String, name: String?, heroClass: HeroClass?) async throws -> CardRating? {
+        if let rating = try await dataSource.rating(forCardID: cardID, heroClass: heroClass) { return rating }
+        guard let name else { return nil }
+        return try await dataSource.rating(for: name, heroClass: heroClass)
+    }
+
     // MARK: - Fuzzy matching
 
     private func bestFuzzyMatch(for query: String, in cards: [Card], usedIDs: Set<String>) -> Card? {
