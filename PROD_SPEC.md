@@ -38,6 +38,7 @@ The experience is entirely passive — the player never touches the app during a
 | Screen capture | Capture the Hearthstone window on demand or via polling |
 | OCR card detection | Extract card names from the draft screen |
 | Card rating lookup | Match extracted names to a rating/tier dataset |
+| Rating source | Menu bar picker: HearthArena (default), HSReplay (Arena) or HSReplay (Underground); saved in UserDefaults |
 | Overlay display | Render pick ratings as a transparent overlay on the game window |
 | Draft tracking | Tail Hearthstone's `Arena.log` to track hero, picks and deck; menu bar shows class, card count and average rating |
 | Hero stats | On the hero (class) selection screen, show each offered class's Arena win rate and pick rate |
@@ -48,7 +49,6 @@ The experience is entirely passive — the player never touches the app during a
 ### Post-MVP
 
 - Draft history log (cards seen, picks made, final deck)
-- User-configurable rating source (e.g. pick HSReplay vs. Hearth Arena data)
 - Hotkey to show/hide overlay manually
 
 ---
@@ -108,6 +108,22 @@ Card ratings are crawled from **[heartharena.com/tierlist](https://www.hearthare
 - Scores are numeric (0–100) which maps directly to `CardRating.score`
 - Updated regularly after patches
 
+Some cards (e.g. event cards like Sands of Time) are missing from the class tabs and only appear in the changelog table; its newest "After" score fills those gaps per class and never overrides a tab score.
+
+### HSReplay card stats (alternative source)
+
+`GET https://hsreplay.net/api/v1/arena/card_stats/free/?ArenaGameTypeFilter=ArenaGameTypeFilter.BGT_ARENA` (or `BGT_UNDERGROUND_ARENA`) — the free endpoint hsreplay.net/arena/cards uses. JSON, no auth: `data` maps a class key (`PALADIN`, `DEATHKNIGHT`, …, `ALL`) to `{card_id, win_rate, num_games, popularity, …}`. Card ids match Arena.log; names come from HearthstoneJSON. It also covers legendary-package cards (`package_only`) that HearthArena does not list.
+
+| Step | Detail |
+|---|---|
+| Sample size | Cards with fewer than 30 games are skipped; others are shrunk toward the class median with a 200-game prior |
+| Points | `75 + (winRate − classMedian) × 7`, so tiers, "best pick" and swap logic work on the same scale as HearthArena |
+| Display | The badge shows the raw win rate (e.g. `55.5%`) instead of points |
+| Lookup | Hero class key, then `ALL` |
+| Cache | In memory for 24 hours; fetched only while selected (or on "Refresh Ratings") |
+| Switching | The new source is loaded first; on failure the previous one stays. If the saved source fails at launch, HearthArena is used |
+| Live update | After a switch, the overlay on screen (or hidden for focus) is re-rated in place: the same draft options are looked up in the new source and synergy chips recomputed; swap suggestions are recomputed. No OCR is needed; if an option is missing from the new source, the screen is re-read. Hero stats do not depend on the source |
+
 ### Caching Strategy
 
 Ratings are fetched once at app launch and held in memory. A full re-fetch is triggered if:
@@ -137,7 +153,7 @@ Synergy hints need card details that the tier list does not have. They come from
 
 | Step | Detail |
 |---|---|
-| Fetch | `URLSession` GET; only `id`, `name`, `cost`, `type`, `races`/`race`, `spellSchool`, `mechanics`, `text` are kept |
+| Fetch | `URLSession` GET; only `id`, `dbfId`, `name`, `cost`, `type`, `races`/`race`, `spellSchool`, `mechanics`, `text` are kept |
 | Cache | Written to `Application Support/<bundle id>/card_metadata.json` with a `fetchedAt` timestamp |
 | Refresh rule | Refetched when the cache is missing or older than 7 days. A failed fetch is not retried for 1 hour; stale data is used meanwhile |
 | Manual | Menu bar item "Refresh Synergy Data" forces a refetch |
@@ -175,14 +191,27 @@ After a loss the player redrafts: picks 5 new cards (logged as `Client chooses`)
 |---|---|
 | Log gate | `OnRedraftBegin` starts a redraft; its picks are tracked separately. Scene `DRAFT` + redraft picks + mode `ACTIVE_DRAFT_DECK` means the discard screen may be showing |
 | OCR confirm | Every 2 s while gated, OCR looks for "Discard N cards". The panel is shown once, and hidden when the prompt disappears. After 15 misses without ever seeing it, OCR stops for that redraft |
-| End | A deck snapshot after the redraft picks, `IN_REWARDS` or `NO_ACTIVE_DRAFT` ends the redraft |
+| End | `Decks.log` "Finished Editing Deck" (newer than the last redraft pick) closes the discard screen; a deck snapshot after the redraft picks, `IN_REWARDS` or `NO_ACTIVE_DRAFT` ends the redraft |
 
-Swap logic (`SwapAdvisor`), over the pre-redraft deck (from the deck snapshot, so duplicates count once) plus the new picks:
+Swap logic (`SwapAdvisor`), over the pre-redraft deck plus the new picks. The pre-redraft deck is the last `Decks.log` deck logged before `OnRedraftBegin` (duplicates included); without it, the Arena.log snapshot (duplicates once):
 
-1. Keep value per deck card = HearthArena class score (60 if unrated) + 3 × synergy links with the rest of the deck (picks included, capped at 5) − 6 when its mana slot is crowded (more than one card over the target curve scaled to the deck size).
-2. The N lowest keep values are discarded (N = number of picks).
+1. Keep value per deck card = HearthArena class score (the deck's median if unrated: unknown is not weak) + 3 × synergy links with the rest of the deck (picks included, capped at 5) − 6 when its mana slot is crowded (more than one card over the target curve scaled to the deck size).
+2. The N lowest keep values are discarded (N = number of picks); on ties a rated card goes before an unrated one.
 3. Picks, best score first, are each paired with the discard candidate closest in mana cost, so the curve stays put.
-4. Each row shows `+ pick`, `− discard`, the score delta, and reasons: "No synergy", "N-drop crowded", "Score X" / "Unrated".
+4. Each row shows `+ pick`, `− discard`, the score delta, and reasons: "No synergy" (only for below-median cards — strong cards need no synergy), "N-drop crowded", "Score X" / "Unrated".
+
+### Decks.log
+
+`Decks.log` (`[Decks]` logging) writes the full Arena deck as a deck code with its `# Deck ID` (same id as Arena.log):
+
+- `Starting Arena Game With Deck:` — at every Arena game start.
+- `Finished Editing Deck:` — when the redraft discard is confirmed; each discard click also logs a "Your deck doesn't care about Validity" warning.
+
+Deck codes are decoded (`Deckstring`) and mapped to card ids via HearthstoneJSON `dbfId`. Arena.log deck snapshots list each card id once, so the logged deck code is the source of truth for the deck — card count, synergy counts and swap suggestions — whenever its timestamp is at least as new as the last card change in Arena.log. Log lines of one session share a clock (`HH:MM:SS.fffffff`), which orders events across files.
+
+### Option recognition fallback
+
+Card names sit on curved banners that OCR sometimes cannot read. When fewer than 3 options match by name, the option region's OCR lines (narrower than 0.2 of the window) are grouped into the three cards by 1-D k-means on their x centers (seeded at 0.18 / 0.37 / 0.56). Each card is identified by its name if readable, otherwise by its rules text (`CardTextMatcher`): the candidate (Arena-pool cards, i.e. on the tier list) whose text words are ≥ 80% present in the OCR'd lines, with at least 4 words; ties between different texts are rejected. The overlay shows only when all three resolve.
 
 ### Arena.log
 

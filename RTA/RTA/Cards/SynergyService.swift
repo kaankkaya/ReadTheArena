@@ -199,6 +199,24 @@ actor SynergyService {
         return result
     }
 
+    /// Every collectible card's metadata; empty when unavailable.
+    func allMetadata() async -> [CardMetadata] {
+        guard let index = try? await dataSource.metadata() else { return [] }
+        return Array(index.byID.values)
+    }
+
+    /// Expands a deck code into card ids (duplicates repeated); nil when it cannot be decoded.
+    func cardIDs(fromDeckstring deckstring: String) async -> [String]? {
+        guard let entries = Deckstring.decode(deckstring),
+              let index = try? await dataSource.metadata() else { return nil }
+        var ids: [String] = []
+        for entry in entries {
+            guard let card = index.byDbfId[entry.dbfId] else { continue }
+            ids += Array(repeating: card.id, count: entry.count)
+        }
+        return ids.isEmpty ? nil : ids
+    }
+
     /// Number of payoff/member links between `card` and `others` across all topics.
     nonisolated static func links(of card: CardMetadata, with others: [CardMetadata]) -> Int {
         topics.reduce(0) { total, topic in

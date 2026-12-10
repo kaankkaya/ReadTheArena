@@ -14,8 +14,14 @@ final class OverlayWindowController {
     private let titleBarInset: CGFloat = 28
     private let edgeInset: CGFloat = 8
 
-    func show(ratings: [CardRating], synergies: [String: [SynergyHint]] = [:], windowFrame: CGRect?) {
-        present(DraftOverlayView(ratings: ratings, synergies: synergies), windowFrame: windowFrame)
+    /// True while the panel is on screen.
+    var isVisible: Bool { panel?.isVisible ?? false }
+
+    /// `orderFront: false` only replaces the content, e.g. while the overlay is hidden for focus.
+    func show(ratings: [CardRating], synergies: [String: [SynergyHint]] = [:], windowFrame: CGRect?,
+              orderFront: Bool = true) {
+        present(DraftOverlayView(ratings: ratings, synergies: synergies), windowFrame: windowFrame,
+                orderFront: orderFront)
     }
 
     /// Shows class win/pick rates on the hero selection screen.
@@ -24,17 +30,19 @@ final class OverlayWindowController {
     }
 
     /// Shows redraft swap suggestions at the right edge of the game window.
-    func show(swaps: [SwapSuggestion], windowFrame: CGRect?) {
-        present(SwapOverlayView(suggestions: swaps), windowFrame: windowFrame, alignment: .trailing)
+    func show(swaps: [SwapSuggestion], windowFrame: CGRect?, orderFront: Bool = true) {
+        present(SwapOverlayView(suggestions: swaps), windowFrame: windowFrame, alignment: .trailing,
+                orderFront: orderFront)
     }
 
     private enum Alignment { case topCenter, trailing }
 
-    private func present(_ view: some View, windowFrame: CGRect?, alignment: Alignment = .topCenter) {
+    private func present(_ view: some View, windowFrame: CGRect?, alignment: Alignment = .topCenter,
+                         orderFront: Bool = true) {
         if panel == nil { panel = makePanel() }
         panel?.contentView = NSHostingView(rootView: view)
         position(relativeTo: windowFrame, alignment: alignment)
-        panel?.orderFrontRegardless()
+        if orderFront { panel?.orderFrontRegardless() }
     }
 
     func hide() {

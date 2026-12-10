@@ -24,6 +24,8 @@ final class DraftCoordinator {
     private(set) var isRunning = false
 
     private var lastSnapshot: GameLogSnapshot?
+    /// Current deck card ids, duplicates included when `Decks.log` has the deck.
+    private var deckCardIDs: [String] = []
     private var lastChoiceKey: String?
     /// True until the options currently on screen have been recognized.
     private var needsScan = true
@@ -37,6 +39,12 @@ final class DraftCoordinator {
     /// The "Your Deck" list fills the right quarter of the window; option names sit left of this
     /// (normalized x). Without the cut, deck-list names stand in for unreadable option names.
     private let deckListMinX: CGFloat = 0.72
+    /// Approximate normalized x of the three option cards; refined per frame by clustering.
+    private let optionColumnSeeds: [CGFloat] = [0.18, 0.37, 0.56]
+    /// Lines wider than this (e.g. "Choose a card for your deck:") span several cards.
+    private let maxOptionLineWidth: CGFloat = 0.2
+    /// Arena-pool cards with metadata, for matching options by rules text.
+    private var textCandidates: [CardMetadata] = []
 
     /// Redraft discard screen: the step whose overlay is showing, and the step that is finished.
     private var discardShownKey: String?
@@ -76,7 +84,68 @@ final class DraftCoordinator {
         isRunning  = false
         scanTask?.cancel()
         scanTask = nil
+        hideOverlay()
+    }
+
+    /// What the overlay currently shows (also while hidden for focus), so it can be re-rated in place.
+    private enum ShownOverlay {
+        case draft(options: [CardRating], heroClass: HeroClass?, deckCardIDs: [String], windowFrame: CGRect?)
+        case swap(draft: ArenaDraftState, preRedraftDeckstring: String?, windowFrame: CGRect?)
+        case hero
+    }
+    private var shownOverlay: ShownOverlay?
+
+    private func hideOverlay() {
         overlayController.hide()
+        shownOverlay = nil
+    }
+
+    /// Re-rates the overlay on screen with the newly selected source, without waiting for a new scan.
+    /// The same cards are looked up again; if one is missing from the new source, the screen is re-read.
+    func ratingSourceChanged() async {
+        textCandidates = []
+        lastSnapshot = nil
+        guard shouldScan else { return }
+        let orderFront = overlayController.isVisible
+
+        switch shownOverlay {
+        case let .draft(options, heroClass, deckCardIDs, windowFrame):
+            var updated: [CardRating] = []
+            for option in options {
+                guard let rating = try? await ratingService.rating(forCardID: option.card.id, name: option.card.name,
+                                                                    heroClass: heroClass) else { break }
+                updated.append(rating)
+            }
+            guard shouldScan else { return }
+            guard updated.count == options.count else {
+                hideOverlay()
+                hiddenForFocus = false
+                lastOptionNames = []
+                needsScan = true
+                return
+            }
+            let synergies = await synergyService.hints(for: updated.map(\.card), deckCardIDs: deckCardIDs)
+            guard shouldScan else { return }
+            overlayController.show(ratings: updated, synergies: synergies, windowFrame: windowFrame,
+                                   orderFront: orderFront)
+            shownOverlay = .draft(options: updated, heroClass: heroClass, deckCardIDs: deckCardIDs,
+                                  windowFrame: windowFrame)
+            lastOptionNames = updated.map(\.card.name)
+
+        case let .swap(draft, preRedraftDeckstring, windowFrame):
+            let swaps = await swapSuggestions(for: draft, preRedraftDeckstring: preRedraftDeckstring)
+            guard shouldScan else { return }
+            guard !swaps.isEmpty else {
+                hideOverlay()
+                discardShownKey = nil
+                return
+            }
+            overlayController.show(swaps: swaps, windowFrame: windowFrame, orderFront: orderFront)
+
+        case .hero, nil:
+            // Hero stats do not depend on the card rating source.
+            break
+        }
     }
 
     private func scanLoop() async {
@@ -99,6 +168,7 @@ final class DraftCoordinator {
         let snapshot = await logMonitor.poll()
         if snapshot != lastSnapshot {
             lastSnapshot = snapshot
+            deckCardIDs = await resolveDeckCardIDs(snapshot)
             await publishSummary(for: snapshot.draft)
         }
 
@@ -117,12 +187,13 @@ final class DraftCoordinator {
         }
 
         if snapshot.mayBeDiscarding, snapshot.discardKey != discardDoneKey, let draft = snapshot.draft {
-            await handleDiscardScreen(draft: draft, key: snapshot.discardKey)
+            await handleDiscardScreen(draft: draft, preRedraftDeckstring: snapshot.preRedraftDeckstring,
+                                      key: snapshot.discardKey)
             return
         }
 
         guard snapshot.isChoosing else {
-            overlayController.hide()
+            hideOverlay()
             hiddenForFocus = false
             lastChoiceKey = nil
             // Re-entering the draft shows the same options again; they must not look stale.
@@ -135,7 +206,7 @@ final class DraftCoordinator {
             log.debug("New options (\(snapshot.choiceKey)) — scanning")
             lastChoiceKey = snapshot.choiceKey
             choiceChangedAt = Date()
-            overlayController.hide()
+            hideOverlay()
             hiddenForFocus = false
             needsScan = true
         }
@@ -148,14 +219,14 @@ final class DraftCoordinator {
 
         guard needsScan else { return }
         if await scan(heroClass: snapshot.draft?.heroCardID.flatMap(HeroClass.init(heroCardID:)),
-                      deckCardIDs: snapshot.draft?.cards.map(\.cardID) ?? []) {
+                      deckCardIDs: deckCardIDs) {
             needsScan = false
         }
     }
 
     /// Redraft discard is not logged, so OCR looks for the "Discard N cards" prompt every few seconds
     /// while the logs say the player may be on that screen.
-    private func handleDiscardScreen(draft: ArenaDraftState, key: String) async {
+    private func handleDiscardScreen(draft: ArenaDraftState, preRedraftDeckstring: String?, key: String) async {
         guard Date().timeIntervalSince(lastDiscardScan) >= discardScanInterval else { return }
         lastDiscardScan = Date()
         do {
@@ -166,7 +237,7 @@ final class DraftCoordinator {
             guard Self.isDiscardPrompt(texts) else {
                 if discardShownKey == key {
                     log.debug("Discard screen left")
-                    overlayController.hide()
+                    hideOverlay()
                     discardShownKey = nil
                     discardDoneKey = key
                 } else {
@@ -178,10 +249,12 @@ final class DraftCoordinator {
 
             discardMisses = 0
             guard discardShownKey != key else { return }
-            let swaps = await swapSuggestions(for: draft)
+            let swaps = await swapSuggestions(for: draft, preRedraftDeckstring: preRedraftDeckstring)
             guard isActive, !swaps.isEmpty else { return }
             log.info("Swap suggestions: \(swaps.map { "\($0.incoming.name) > \($0.outgoing.name)" }, privacy: .public)")
             overlayController.show(swaps: swaps, windowFrame: frame.windowFrame)
+            shownOverlay = .swap(draft: draft, preRedraftDeckstring: preRedraftDeckstring,
+                                 windowFrame: frame.windowFrame)
             discardShownKey = key
         } catch CaptureError.permissionDenied {
             stop()
@@ -195,9 +268,68 @@ final class DraftCoordinator {
         texts.contains { $0.range(of: "Discard \\d+ cards?", options: [.regularExpression, .caseInsensitive]) != nil }
     }
 
-    private func swapSuggestions(for draft: ArenaDraftState) async -> [SwapSuggestion] {
+    /// Fallback when banner names are unreadable: groups OCR lines into the three cards and identifies
+    /// each card by its name if readable, otherwise by its rules text. Nil unless all three resolve.
+    private func resolveByColumns(_ lines: [RecognizedText], heroClass: HeroClass?) async -> [CardRating]? {
+        let cardLines = lines.filter { $0.boundingBox.width <= maxOptionLineWidth }
+        let columns = Self.groupIntoColumns(cardLines, seeds: optionColumnSeeds)
+        guard columns.count == 3, columns.allSatisfy({ !$0.isEmpty }) else { return nil }
+
+        if textCandidates.isEmpty {
+            let pool = (try? await ratingService.ratedCardNames()) ?? []
+            var seen = Set<String>()
+            textCandidates = await synergyService.allMetadata().filter { pool.contains($0.name) && seen.insert($0.name).inserted }
+        }
+
+        var result: [CardRating] = []
+        for column in columns {
+            let texts = column.map(\.text)
+            if let byName = try? await ratingService.ratings(for: texts, heroClass: heroClass).first {
+                result.append(byName)
+                continue
+            }
+            guard let card = CardTextMatcher.bestMatch(ocrLines: texts, candidates: textCandidates),
+                  let rating = try? await ratingService.rating(forCardID: card.id, name: card.name,
+                                                                 heroClass: heroClass)
+            else { return nil }
+            result.append(rating)
+        }
+        return result
+    }
+
+    /// 1-D k-means on line centers, seeded with the usual card positions.
+    nonisolated static func groupIntoColumns(_ lines: [RecognizedText], seeds: [CGFloat]) -> [[RecognizedText]] {
+        var centers = seeds
+        var groups: [[RecognizedText]] = []
+        for _ in 0..<5 {
+            groups = Array(repeating: [], count: centers.count)
+            for line in lines {
+                let x = line.boundingBox.midX
+                let nearest = centers.indices.min { abs(centers[$0] - x) < abs(centers[$1] - x) }!
+                groups[nearest].append(line)
+            }
+            centers = zip(centers, groups).map { center, group in
+                group.isEmpty ? center : group.map(\.boundingBox.midX).reduce(0, +) / CGFloat(group.count)
+            }
+        }
+        // Top to bottom (Vision's y grows upward).
+        return groups.map { $0.sorted { $0.boundingBox.maxY > $1.boundingBox.maxY } }
+    }
+
+    /// Arena.log deck snapshots list each card once; the deck code from `Decks.log` has the duplicates.
+    private func resolveDeckCardIDs(_ snapshot: GameLogSnapshot) async -> [String] {
+        if let code = snapshot.currentDeckstring, let ids = await synergyService.cardIDs(fromDeckstring: code) {
+            return ids
+        }
+        return snapshot.draft?.cards.map(\.cardID) ?? []
+    }
+
+    private func swapSuggestions(for draft: ArenaDraftState, preRedraftDeckstring: String?) async -> [SwapSuggestion] {
         let heroClass = draft.heroCardID.flatMap(HeroClass.init(heroCardID:))
-        let deck = draft.preRedraftCards
+        var deck = draft.preRedraftCards
+        if let code = preRedraftDeckstring, let ids = await synergyService.cardIDs(fromDeckstring: code) {
+            deck = ids.map { DraftedCard(cardID: $0, name: nil) }
+        }
         let picks = draft.redraftPicks
         let meta = await synergyService.metadata(for: (deck + picks).map(\.cardID))
 
@@ -222,9 +354,8 @@ final class DraftCoordinator {
             return
         }
         let heroClass = draft.heroCardID.flatMap(HeroClass.init(heroCardID:))
-        let ratings = (try? await ratingService.ratings(forCardIDs: draft.cards.map(\.cardID),
-                                                        heroClass: heroClass)) ?? []
-        onDraftSummaryChange?(DraftSummary.make(from: draft, ratings: ratings))
+        let ratings = (try? await ratingService.ratings(forCardIDs: deckCardIDs, heroClass: heroClass)) ?? []
+        onDraftSummaryChange?(DraftSummary.make(from: draft, cardCount: deckCardIDs.count, ratings: ratings))
     }
 
     /// Captures, recognizes and shows an overlay; returns true once options were recognized.
@@ -241,8 +372,12 @@ final class DraftCoordinator {
             let texts = recognized.map(\.text)
             log.debug("OCR texts: \(texts)")
 
-            let optionTexts = recognized.filter { $0.boundingBox.maxX < deckListMinX }.map(\.text)
-            let ratings = try await ratingService.ratings(for: optionTexts, heroClass: heroClass)
+            let optionRegion = recognized.filter { $0.boundingBox.maxX < deckListMinX }
+            var ratings = try await ratingService.ratings(for: optionRegion.map(\.text), heroClass: heroClass)
+            if ratings.count < 3, let byColumn = await resolveByColumns(optionRegion, heroClass: heroClass) {
+                log.debug("Options matched per card: \(byColumn.map(\.card.name))")
+                ratings = byColumn
+            }
             log.debug("Matched ratings: \(ratings.count) — \(ratings.map(\.card.name))")
 
             if ratings.count >= 3 {
@@ -263,6 +398,8 @@ final class DraftCoordinator {
                 overlayController.show(ratings: options,
                                        synergies: synergies,
                                        windowFrame: frame.windowFrame)
+                shownOverlay = .draft(options: options, heroClass: heroClass, deckCardIDs: deckCardIDs,
+                                      windowFrame: frame.windowFrame)
                 return true
             }
 
@@ -272,10 +409,11 @@ final class DraftCoordinator {
                 log.debug("Hero screen — \(heroStats.map(\.heroClass.displayName))")
                 overlayController.show(heroStats: Array(heroStats.prefix(HeroStatsService.requiredHeroCount)),
                                        windowFrame: frame.windowFrame)
+                shownOverlay = .hero
                 return true
             }
 
-            overlayController.hide()
+            hideOverlay()
             return false
         } catch CaptureError.permissionDenied {
             log.error("Screen Recording permission missing — stopping scan")
@@ -283,7 +421,7 @@ final class DraftCoordinator {
             onPermissionDenied?()
         } catch CaptureError.hearthstoneNotRunning {
             log.debug("Hearthstone not running")
-            overlayController.hide()
+            hideOverlay()
         } catch {
             log.error("Scan error: \(error)")
         }

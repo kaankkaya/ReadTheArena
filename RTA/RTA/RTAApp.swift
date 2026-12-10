@@ -22,9 +22,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var status: AppStatus = .idle
     private(set) var draftSummary: DraftSummary?
 
-    private let dataSource        = HearthArenaDataSource()
+    private(set) var ratingSource = RatingSource.saved
+
     private let heroStatsSource   = HSReplayHeroStatsDataSource()
-    private let metadataSource    = HearthstoneJSONDataSource()
+    @ObservationIgnored private let metadataSource: HearthstoneJSONDataSource
+    @ObservationIgnored private let dataSource: SwitchableRatingDataSource
+
+    override init() {
+        let metadata = HearthstoneJSONDataSource()
+        metadataSource = metadata
+        dataSource = SwitchableRatingDataSource(source: RatingSource.saved, sources: [
+            .hearthArena:         HearthArenaDataSource(),
+            .hsReplayArena:       HSReplayRatingDataSource(gameType: .arena, metadata: metadata),
+            .hsReplayUnderground: HSReplayRatingDataSource(gameType: .underground, metadata: metadata),
+        ])
+        super.init()
+    }
     private let overlayController = OverlayWindowController()
     private var coordinator: DraftCoordinator?
 
@@ -59,6 +72,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         config.createsNewApplicationInstance = true
         NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config) { _, _ in
             Task { @MainActor in NSApp.terminate(nil) }
+        }
+    }
+
+    func selectRatingSource(_ source: RatingSource) {
+        guard source != ratingSource else { return }
+        Task {
+            status = .refreshing
+            do {
+                try await dataSource.select(source)
+                ratingSource = source
+                UserDefaults.standard.set(source.rawValue, forKey: RatingSource.defaultsKey)
+                await coordinator?.ratingSourceChanged()
+                status = isPaused ? .paused : .scanning
+            } catch {
+                status = .error("\(source.displayName): \(error.localizedDescription)")
+            }
         }
     }
 
@@ -100,7 +129,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Warm the synergy metadata so the first draft overlay does not wait on a 3 MB download.
         Task { [metadataSource] in _ = try? await metadataSource.metadata() }
         do {
-            try await dataSource.refresh()
+            do {
+                try await dataSource.refresh()
+            } catch where ratingSource != .hearthArena {
+                // The saved source is unreachable: start with HearthArena rather than not at all.
+                try await dataSource.select(.hearthArena)
+                ratingSource = .hearthArena
+            }
             let ratingService = CardRatingService(dataSource: dataSource)
             let coordinator = DraftCoordinator(ratingService: ratingService,
                                                heroStatsService: HeroStatsService(dataSource: heroStatsSource),
@@ -209,6 +244,14 @@ private struct MenuBarView: View {
                 delegate.toggleScanning()
             }
             .disabled(delegate.status == .loadingRatings || delegate.status == .needsPermission)
+
+            Picker("Rating Source", selection: Binding(get: { delegate.ratingSource },
+                                                       set: { delegate.selectRatingSource($0) })) {
+                ForEach(RatingSource.allCases) { source in
+                    Text(source.displayName).tag(source)
+                }
+            }
+            .disabled(delegate.status == .loadingRatings || delegate.status == .refreshing)
 
             Button("Refresh Ratings") {
                 delegate.refreshRatings()
