@@ -23,12 +23,30 @@ actor HeroStatsService {
     /// Substring matching is avoided so card text like "Mage spells" does not count.
     static func detectClasses(in ocrTexts: [String]) -> [HeroClass] {
         var found: [HeroClass] = []
-        for text in ocrTexts {
-            let normalized = HeroClass.normalize(text)
+        for text in joinSplitClassNames(ocrTexts.map(HeroClass.normalize)) {
+            let normalized = text
             guard let match = HeroClass.allCases.first(where: { $0.normalizedName == normalized }),
                   !found.contains(match) else { continue }
             found.append(match)
         }
         return found
+    }
+
+    /// Two-word class labels are drawn on two lines ("DEATH" over "KNIGHT"), which OCR reads as separate
+    /// lines, not necessarily adjacent. Each first word is joined with the nearest matching second word.
+    /// Lines arrive sorted left to right, so the nearest index is the nearest label on screen.
+    static func joinSplitClassNames(_ lines: [String]) -> [String] {
+        var lines = lines
+        for (first, second) in [("death", "knight"), ("demon", "hunter")] {
+            for index in lines.indices where lines[index] == first {
+                let partner = lines.indices
+                    .filter { lines[$0] == second && $0 != index }
+                    .min { abs($0 - index) < abs($1 - index) }
+                guard let partner else { continue }
+                lines[min(index, partner)] = first + second
+                lines[max(index, partner)] = ""
+            }
+        }
+        return lines
     }
 }

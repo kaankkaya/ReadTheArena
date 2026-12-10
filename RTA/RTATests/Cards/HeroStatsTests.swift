@@ -7,6 +7,18 @@ final class HeroStatsServiceTests: XCTestCase {
         XCTAssertEqual(classes, [.paladin, .deathKnight, .mage])
     }
 
+    func testDetectClassesJoinsTwoLineLabels() {
+        // Real OCR from the hero screen: "Death Knight" read as two lines, "KNIGHT" first.
+        let texts = ["Lava Lord Bolvar", "KNIGHT", "DEATH", "Choose Your Hero:", "Jungle Explorer Yrel",
+                     "Draft Your Deck", "PALADIN", "Earthen Brann", "HUNTER", "0/30"]
+        XCTAssertEqual(HeroStatsService.detectClasses(in: texts), [.deathKnight, .paladin, .hunter])
+    }
+
+    func testDemonHunterPairsWithNearestHunter() {
+        let texts = ["DEMON", "HUNTER", "MAGE", "HUNTER"]
+        XCTAssertEqual(HeroStatsService.detectClasses(in: texts), [.demonHunter, .mage, .hunter])
+    }
+
     func testDetectClassesIgnoresSubstrings() {
         let classes = HeroStatsService.detectClasses(in: ["Your Mage spells cost (1) less", "ROGUE - SHAMAN"])
         XCTAssertTrue(classes.isEmpty)
