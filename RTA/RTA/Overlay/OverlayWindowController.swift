@@ -10,16 +10,33 @@ final class OverlayWindowController {
 
     private let overlayWidth:  CGFloat = 640
     private let overlayHeight: CGFloat = 100
+    /// Keeps the overlay below the Hearthstone title bar and "Draft Your Deck" banner.
+    private let titleBarInset: CGFloat = 28
 
     func show(ratings: [CardRating], windowFrame: CGRect?) {
+        present(DraftOverlayView(ratings: ratings), windowFrame: windowFrame)
+    }
+
+    /// Shows class win/pick rates on the hero selection screen.
+    func show(heroStats: [HeroStats], windowFrame: CGRect?) {
+        present(HeroOverlayView(stats: heroStats), windowFrame: windowFrame)
+    }
+
+    private func present(_ view: some View, windowFrame: CGRect?) {
         if panel == nil { panel = makePanel() }
-        panel?.contentView = NSHostingView(rootView: DraftOverlayView(ratings: ratings))
+        panel?.contentView = NSHostingView(rootView: view)
         position(relativeTo: windowFrame)
         panel?.orderFrontRegardless()
     }
 
     func hide() {
         panel?.orderOut(nil)
+    }
+
+    /// Shows the last presented content again without rebuilding it.
+    func reveal() {
+        guard let panel, panel.contentView != nil else { return }
+        panel.orderFrontRegardless()
     }
 
     // MARK: - Private
@@ -41,20 +58,21 @@ final class OverlayWindowController {
 
     private func position(relativeTo windowFrame: CGRect?) {
         guard let panel else { return }
+        let size = panel.contentView?.fittingSize ?? CGSize(width: overlayWidth, height: overlayHeight)
+        panel.setContentSize(size)
 
-        let screen = NSScreen.main
-        log.debug("SCKit windowFrame: \(String(describing: windowFrame))")
-        log.debug("NSScreen.main frame: \(String(describing: screen?.frame))")
+        // SCWindow frames use a top-left origin on the primary display; AppKit uses bottom-left.
+        if let windowFrame, let primary = NSScreen.screens.first {
+            let appKitMaxY = primary.frame.maxY - windowFrame.minY
+            let origin = CGPoint(x: windowFrame.midX - size.width / 2,
+                                 y: appKitMaxY - titleBarInset - size.height)
+            log.debug("Overlay origin: \(origin.x), \(origin.y) for window \(String(describing: windowFrame))")
+            panel.setFrameOrigin(origin)
+            return
+        }
 
-        guard let screen = screen else { panel.center(); return }
-        let screenFrame = screen.frame
-
-        // Top-center of the screen, just below the macOS menu bar (~25pt) and HS title bar (~28pt)
-        let origin = CGPoint(
-            x: screenFrame.midX - overlayWidth / 2,
-            y: screenFrame.maxY - 53 - overlayHeight
-        )
-        log.debug("Overlay origin: \(origin.x), \(origin.y)")
-        panel.setFrameOrigin(origin)
+        guard let screen = NSScreen.main else { panel.center(); return }
+        panel.setFrameOrigin(CGPoint(x: screen.frame.midX - size.width / 2,
+                                     y: screen.frame.maxY - 53 - size.height))
     }
 }

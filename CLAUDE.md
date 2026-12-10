@@ -4,6 +4,12 @@
 
 See [AGENTS.md](AGENTS.md) for all rules governing how agents must write code, handle architecture, run tests, and commit on this project.
 
+### Response Style
+
+- Do not describe what you changed unless the user explicitly asks.
+- If you hit an error, report only the error.
+- If the change succeeded and you noticed no problems, reply only with "Yapildi".
+
 ---
 
 ## Product
@@ -21,8 +27,10 @@ See [PROD_SPEC.md](PROD_SPEC.md) for the full product specification, user flow, 
 | Language | Swift 6 | Native macOS app, strict concurrency |
 | UI framework | SwiftUI + AppKit | SwiftUI for overlay content, `NSPanel` for window management |
 | Screen capture | ScreenCaptureKit (`SCScreenshotManager`) | macOS 14+, requires Screen Recording permission |
+| Game logs | `Arena.log` + `LoadingScreen.log` tailing | Reads `/Applications/Hearthstone/Logs/Hearthstone_*/` (sandbox read-only temporary exception); gates OCR |
 | OCR | Apple Vision (`VNRecognizeTextRequest`) | On-device, no API key needed |
 | Card data | heartharena.com/tierlist (HTML crawl) | Fetched at launch, cached in memory for 24h |
+| Hero stats | hsreplay.net `/api/v1/arena/classes_stats/` (JSON) | Cached on disk, fetched at most once per day |
 | HTML parsing | SwiftSoup (SPM) | Only external dependency |
 | Networking | URLSession | Built-in, no auth needed for tierlist page |
 | Overlay window | `NSPanel` (non-activating, always-on-top) | Transparent, click-through, never steals focus |
@@ -44,6 +52,14 @@ RTA/
 │   ├── Capture/
 │   │   ├── CaptureService.swift       # Protocol + CapturedFrame model
 │   │   └── ScreenCaptureService.swift # ScreenCaptureKit actor
+│   ├── GameLog/
+│   │   ├── ArenaDraftState.swift      # Draft state model (hero, picks, mode)
+│   │   ├── ArenaLogParser.swift       # Arena.log line parser
+│   │   ├── ArenaLogSource.swift       # Protocol
+│   │   ├── ArenaLogWatcher.swift      # Arena.log → ArenaDraftState
+│   │   ├── SceneLogWatcher.swift      # LoadingScreen.log → current scene (HUB/DRAFT/GAMEPLAY)
+│   │   ├── GameLogMonitor.swift       # Combines both; decides when OCR is needed
+│   │   └── LogTailer.swift            # Incremental reader for newest session's log file
 │   ├── OCR/
 │   │   ├── OCRService.swift           # Protocol
 │   │   └── VisionOCRService.swift     # Vision framework actor
@@ -53,16 +69,27 @@ RTA/
 │   │   ├── RatingDataSource.swift        # Protocol
 │   │   ├── CardRatingService.swift       # Name-to-rating lookup actor
 │   │   ├── HearthArenaCrawler.swift      # Fetches + parses heartharena.com/tierlist
-│   │   └── HearthArenaDataSource.swift   # RatingDataSource impl, 24h in-memory cache
+│   │   ├── HearthArenaDataSource.swift   # RatingDataSource impl, 24h in-memory cache
+│   │   ├── DraftSummary.swift            # Menu bar deck summary (hero, count, avg score)
+│   │   ├── HeroClass.swift               # Class enum (HSReplay deck_class ids)
+│   │   ├── HeroStats.swift               # Win/pick rate model
+│   │   ├── HeroStatsDataSource.swift     # HeroStatsDataSource + HeroStatsFetcher protocols
+│   │   ├── HSReplayHeroStatsFetcher.swift    # HSReplay classes_stats fetch + parse
+│   │   ├── HSReplayHeroStatsDataSource.swift # Disk cache, max one fetch per day
+│   │   └── HeroStatsService.swift        # Detects hero screen from OCR, returns stats
 │   ├── Overlay/
 │   │   ├── OverlayWindowController.swift  # NSPanel management (@MainActor)
-│   │   └── DraftOverlayView.swift         # SwiftUI rating badges
+│   │   ├── DraftOverlayView.swift         # SwiftUI rating badges
+│   │   └── HeroOverlayView.swift          # Hero win/pick rate badges
 │   └── Assets.xcassets
 └── RTATests/
+    ├── GameLog/
+    │   └── ArenaLogTests.swift
     ├── OCR/
     │   └── VisionOCRServiceTests.swift
     └── Cards/
-        └── CardRatingServiceTests.swift
+        ├── CardRatingServiceTests.swift
+        └── HeroStatsTests.swift
 ```
 
 **Note:** Files in `Capture/`, `OCR/`, `Cards/`, `Overlay/`, and `RTATests/` were created on the filesystem. Add them to the Xcode project via **File → Add Files to "RTA"** (select the folders, check "Create groups").

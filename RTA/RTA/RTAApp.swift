@@ -20,8 +20,10 @@ struct RTAApp: App {
 @Observable
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var status: AppStatus = .idle
+    private(set) var draftSummary: DraftSummary?
 
     private let dataSource        = HearthArenaDataSource()
+    private let heroStatsSource   = HSReplayHeroStatsDataSource()
     private let overlayController = OverlayWindowController()
     private var coordinator: DraftCoordinator?
 
@@ -35,6 +37,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func toggleScanning() {
         guard let coordinator else { return }
         coordinator.isRunning ? coordinator.stop() : coordinator.start()
+    }
+
+    func openScreenRecordingSettings() {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    func relaunch() {
+        let config = NSWorkspace.OpenConfiguration()
+        config.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config) { _, _ in
+            Task { @MainActor in NSApp.terminate(nil) }
+        }
     }
 
     func refreshRatings() {
@@ -52,13 +67,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: Private
 
     private func bootstrap() async {
+        guard ScreenRecordingPermission.isGranted else {
+            ScreenRecordingPermission.request()
+            status = .needsPermission
+            return
+        }
+
         status = .loadingRatings
         do {
             try await dataSource.refresh()
             let ratingService = CardRatingService(dataSource: dataSource)
-            coordinator = DraftCoordinator(ratingService: ratingService,
-                                           overlayController: overlayController)
-            coordinator?.start()
+            let coordinator = DraftCoordinator(ratingService: ratingService,
+                                               heroStatsService: HeroStatsService(dataSource: heroStatsSource),
+                                               overlayController: overlayController)
+            coordinator.onPermissionDenied = { [weak self] in self?.status = .needsPermission }
+            self.coordinator = coordinator
+            coordinator.onDraftSummaryChange = { [weak self] in self?.draftSummary = $0 }
+            coordinator.start()
             status = .scanning
         } catch {
             status = .error(error.localizedDescription)
@@ -73,6 +98,7 @@ enum AppStatus: Equatable {
     case loadingRatings
     case refreshing
     case scanning
+    case needsPermission
     case error(String)
 
     var label: String {
@@ -81,6 +107,7 @@ enum AppStatus: Equatable {
         case .loadingRatings: return "Loading ratings…"
         case .refreshing:     return "Refreshing…"
         case .scanning:       return "Scanning"
+        case .needsPermission: return "Screen Recording permission required"
         case .error(let msg): return "Error: \(msg)"
         }
     }
@@ -111,12 +138,29 @@ private struct MenuBarView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
+            if let summary = delegate.draftSummary {
+                Text(summary.label)
+                    .font(.caption)
+            }
+
             Divider()
+
+            if delegate.status == .needsPermission {
+                Text("Grant access in System Settings, then relaunch RTA.")
+                    .font(.caption)
+                Button("Open Screen Recording Settings") {
+                    delegate.openScreenRecordingSettings()
+                }
+                Button("Relaunch RTA") {
+                    delegate.relaunch()
+                }
+                Divider()
+            }
 
             Button(delegate.isScanning ? "Pause Scanning" : "Resume Scanning") {
                 delegate.toggleScanning()
             }
-            .disabled(delegate.status == .loadingRatings)
+            .disabled(delegate.status == .loadingRatings || delegate.status == .needsPermission)
 
             Button("Refresh Ratings") {
                 delegate.refreshRatings()

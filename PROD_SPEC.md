@@ -39,13 +39,14 @@ The experience is entirely passive — the player never touches the app during a
 | OCR card detection | Extract card names from the draft screen |
 | Card rating lookup | Match extracted names to a rating/tier dataset |
 | Overlay display | Render pick ratings as a transparent overlay on the game window |
+| Draft tracking | Tail Hearthstone's `Arena.log` to track hero, picks and deck; menu bar shows class, card count and average rating |
+| Hero stats | On the hero (class) selection screen, show each offered class's Arena win rate and pick rate |
 | Auto-hide | Overlay disappears when the draft screen is no longer visible |
 
 ### Post-MVP
 
 - Draft history log (cards seen, picks made, final deck)
 - Synergy hints (e.g. "good with your current picks")
-- Class-specific rating adjustments
 - User-configurable rating source (e.g. pick HSReplay vs. Hearth Arena data)
 - Hotkey to show/hide overlay manually
 
@@ -56,7 +57,11 @@ The experience is entirely passive — the player never touches the app during a
 ```
 Launch app → app runs in menu bar
    ↓
-Player queues for Arena and reaches draft screen
+Player queues for Arena and reaches hero selection screen
+   ↓
+OCR detects the three offered class names → overlay shows each class's win rate + pick rate
+   ↓
+Player picks a hero and reaches draft screen
    ↓
 App detects draft screen via screen capture
    ↓
@@ -76,7 +81,7 @@ Draft complete → overlay stays hidden until next Arena run
 ## Non-Goals
 
 - No deck tracker (out of scope for v1)
-- No win-rate tracking or statistics dashboard
+- No personal win-rate tracking or statistics dashboard (global class stats on the hero screen are in scope)
 - No support for other game modes (Constructed, Battlegrounds, etc.)
 - No Windows / Linux support
 
@@ -91,7 +96,8 @@ Card ratings are crawled from **[heartharena.com/tierlist](https://www.hearthare
 | Step | Detail |
 |---|---|
 | Fetch | `URLSession` GET request to `heartharena.com/tierlist` |
-| Parse | HTML parsed with `SwiftSoup` to extract card names and scores |
+| Parse | HTML parsed with `SwiftSoup` to extract card names and scores, kept per tab (one per class + `any`) because neutral cards score differently per class |
+| Class-specific score | Uses the hero class from `Arena.log`; falls back to `any`, then to the card's own class tab |
 | Cache | In-memory cache valid for the app session; refreshed on next launch |
 | Refresh trigger | App launch (or manual refresh via menu bar) |
 
@@ -110,6 +116,29 @@ Ratings are fetched once at app launch and held in memory. A full re-fetch is tr
 ### `RatingDataSource` conformance
 
 `HearthArenaDataSource` implements the `RatingDataSource` protocol. The rest of the app (including `CardRatingService`) is unaware of the source — the protocol boundary is preserved so the source can be swapped later.
+
+### Hero stats (HSReplay)
+
+Arena class win rates and pick rates come from **HSReplay**: `GET https://hsreplay.net/api/v1/arena/classes_stats/` (JSON, no auth; the endpoint used by hsreplay.net/arena).
+
+| Step | Detail |
+|---|---|
+| Fetch | `URLSession` GET; `deck_class` ids map to `HeroClass` |
+| Cache | Written to `Application Support/<bundle id>/hero_stats.json` with a `fetchedAt` timestamp |
+| Refresh rule | Network is hit at most once per day: only when the on-disk data is missing or older than 24 hours. A failed fetch is not retried for 1 hour; stale data is used meanwhile |
+| Trigger | Lazily, the first time the hero selection screen is detected |
+
+Implemented by `HSReplayHeroStatsDataSource` (`HeroStatsDataSource` protocol) and `HeroStatsService`.
+
+### Arena.log
+
+Hearthstone writes `Arena.log` to `/Applications/Hearthstone/Logs/Hearthstone_<timestamp>/` when `[Arena]` logging is enabled in `~/Library/Preferences/Blizzard/Hearthstone/log.config`. The app reads it read-only (sandbox temporary exception) and does not modify `log.config`.
+
+- Logged: draft start, hero chosen, each pick (`Client chooses: Name (CARD_ID)`), full deck snapshot on resume, draft mode.
+- Not logged: the three options currently offered — those still come from OCR.
+- `LoadingScreen.log` gives scene changes (`OnSceneLoaded() … currMode=DRAFT`), but not picks.
+- OCR gating: OCR runs only while scene is `DRAFT` and draft mode is `DRAFTING`/`REDRAFTING`, and only until the current options are recognized. A change in deck id, hero or pick count (from `Arena.log`) re-arms it. Results containing the just-picked card are treated as stale. Without logs, the app falls back to scanning every second.
+- Card ids are resolved to HearthArena ratings via the card render URL id on the tier list page.
 
 ### Dependencies
 
