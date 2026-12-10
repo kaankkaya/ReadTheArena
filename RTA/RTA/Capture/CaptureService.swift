@@ -12,8 +12,19 @@ enum CaptureError: Error {
     case hearthstoneNotRunning
     case windowNotFound
     case captureFailed
+    case permissionDenied
 }
 
 protocol CaptureService: Sendable {
     func captureHearthstoneWindow() async throws -> CapturedFrame
+}
+
+/// Screen Recording (TCC) permission helpers.
+enum ScreenRecordingPermission {
+    /// Checks the permission without showing any system prompt.
+    static var isGranted: Bool { CGPreflightScreenCaptureAccess() }
+
+    /// Shows the system prompt at most once per launch; macOS only applies a new grant after relaunch.
+    @discardableResult
+    static func request() -> Bool { CGRequestScreenCaptureAccess() }
 }

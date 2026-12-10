@@ -4,18 +4,28 @@ import XCTest
 final class VisionOCRServiceTests: XCTestCase {
     func testBlankImageReturnsNoCards() async throws {
         let service = VisionOCRService()
-        let frame = CapturedFrame(image: makeBlankImage(), timestamp: Date())
+        let frame = CapturedFrame(image: try makeBlankImage(), timestamp: Date(), windowFrame: nil)
         let result = try await service.recognizeCards(in: frame)
         XCTAssertTrue(result.isEmpty)
     }
 
-    private func makeBlankImage() -> CGImage {
-        let ctx = CGContext(
-            data: nil, width: 1, height: 1,
-            bitsPerComponent: 8, bytesPerRow: 4,
+    func testBlankImageReturnsNoRecognizedText() async throws {
+        let service = VisionOCRService()
+        let frame = CapturedFrame(image: try makeBlankImage(), timestamp: Date(), windowFrame: nil)
+        let result = try await service.recognizeText(in: frame)
+        XCTAssertTrue(result.isEmpty)
+    }
+
+    /// Vision rejects tiny images, so use a realistic size.
+    private func makeBlankImage() throws -> CGImage {
+        let ctx = try XCTUnwrap(CGContext(
+            data: nil, width: 320, height: 240,
+            bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        )!
-        return ctx.makeImage()!
+        ))
+        ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: 320, height: 240))
+        return try XCTUnwrap(ctx.makeImage())
     }
 }
